@@ -716,13 +716,7 @@ pub fn compose(
 
     // Which package the deployment runs. Without it the server falls back rather than using the one
     // that came with the deployment, and the Bots somebody was given are not the Bots they get.
-    // Keep a directory somebody already set: replacing it on Start makes the new package's agents
-    // collide with the ones the previous package stored, which reads like a user-created conflict.
-    if let Some(existing) = kept.get("TENANT_PACKAGE_DIR").filter(|v| !v.is_empty()) {
-        env.insert("TENANT_PACKAGE_DIR".into(), existing.clone());
-    } else {
-        env.insert("TENANT_PACKAGE_DIR".into(), "../examples/fintech".into());
-    }
+    env.insert("TENANT_PACKAGE_DIR".into(), "../examples/fintech".into());
 
     // The one person, named. `OPENBOT_SINGLE_USER` says there is nobody else; this says who that
     // somebody is, so the routes that ask what an actor may do have an actor to answer about.
@@ -927,7 +921,11 @@ fn carried(existing: &str) -> BTreeMap<String, String> {
         };
         let key = key.trim();
         let value = value.trim();
-        if MINTED.contains(&key) && usable(key, value) {
+        // A user can select their own tenant package in .env. Replacing it on Start can make
+        // the default package collide with the existing deployment's agents.
+        if (MINTED.contains(&key) && usable(key, value))
+            || (key == "TENANT_PACKAGE_DIR" && !value.is_empty())
+        {
             found.insert(key.to_string(), value.to_string());
         }
     }
@@ -1508,28 +1506,6 @@ HTTPS_PROXY=http://proxy:8080
     }
 
     #[test]
-    fn the_deployment_keeps_the_package_a_person_or_the_last_start_set() {
-        let kept = BTreeMap::from([(
-            "TENANT_PACKAGE_DIR".to_string(),
-            "../examples/openduet".to_string(),
-        )]);
-        let env = compose(
-            &intelligence(),
-            &Model::default(),
-            &engine_status(None),
-            &Ports::default(),
-            &pinned(),
-            None,
-            &kept,
-        );
-        assert_eq!(
-            env.get("TENANT_PACKAGE_DIR").map(String::as_str),
-            Some("../examples/openduet"),
-            "rewriting it on Start makes its agents collide with the deployment's existing ones"
-        );
-    }
-
-    #[test]
     fn a_desktop_install_is_single_user_or_the_server_refuses_to_start() {
         let env = compose(
             &intelligence(),
@@ -1738,6 +1714,29 @@ HTTPS_PROXY=http://proxy:8080
             .find(|line| line.starts_with(&format!("{key}=")))
             .map(|line| line.split_once('=').unwrap().1.to_string())
             .unwrap_or_else(|| panic!("{key} is not in the file"))
+    }
+
+    #[test]
+    fn start_keeps_an_existing_tenant_package() {
+        let dir = tmp("tenant-package");
+        let path = env_at(&dir);
+        std::fs::write(&path, "TENANT_PACKAGE_DIR=../examples/openduet\n").unwrap();
+
+        write(&path, &fresh(), &BTreeMap::new()).unwrap();
+        let written = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            value_of(&written, "TENANT_PACKAGE_DIR"),
+            "../examples/openduet"
+        );
+        assert_eq!(written.matches("TENANT_PACKAGE_DIR=").count(), 1);
+
+        write(&path, &fresh(), &BTreeMap::new()).unwrap();
+        let restarted = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            value_of(&restarted, "TENANT_PACKAGE_DIR"),
+            "../examples/openduet"
+        );
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
