@@ -500,10 +500,7 @@ describe("a built-in Bot", () => {
         }
       )?.messages ?? []
     )
-      // gpt-5 models take the system prompt as a `developer` message.
-      .filter(
-        (message) => message.role === "system" || message.role === "developer",
-      )
+      .filter((m) => m.role === "system" || m.role === "developer")
       .map((message) => String(message.content))
       .join("\n");
     /*
