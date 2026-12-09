@@ -500,7 +500,7 @@ describe("a built-in Bot", () => {
         }
       )?.messages ?? []
     )
-      .filter((message) => message.role === "system")
+      .filter((m) => m.role === "system" || m.role === "developer")
       .map((message) => String(message.content))
       .join("\n");
     /*

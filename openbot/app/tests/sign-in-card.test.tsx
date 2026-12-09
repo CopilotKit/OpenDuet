@@ -72,20 +72,35 @@ function serving(open: (typeof signInRequest)[]) {
 }
 
 type Renderer = ComponentType<Record<string, unknown>>;
+/**
+ * What the SDK holds now, read live from its instance. Registering a tool does not re-render the
+ * provider's children, so a copy taken during a render can stay empty after the tool is there.
+ */
 type Kept = {
-  renderer?: Renderer;
-  handler?: (args: unknown, context: unknown) => Promise<unknown>;
+  copilotkit?: ReturnType<typeof useCopilotKit>["copilotkit"];
+  readonly renderer?: Renderer;
+  readonly handler?: (args: unknown, context: unknown) => Promise<unknown>;
 };
+
+function keeper(): Kept {
+  const kept: Kept = {
+    get renderer() {
+      return kept.copilotkit?.renderToolCalls.find(
+        (candidate) => candidate.name === "computer_request_sign_in",
+      )?.render as Renderer | undefined;
+    },
+    get handler() {
+      return kept.copilotkit?.getTool({
+        toolName: "computer_request_sign_in",
+      })?.handler as Kept["handler"];
+    },
+  };
+  return kept;
+}
 
 function Capture({ kept }: { kept: Kept }) {
   const { copilotkit } = useCopilotKit();
-  const entry = copilotkit.renderToolCalls.find(
-    (candidate) => candidate.name === "computer_request_sign_in",
-  );
-  kept.renderer = entry?.render as Renderer | undefined;
-  kept.handler = copilotkit.getTool({
-    toolName: "computer_request_sign_in",
-  })?.handler as Kept["handler"];
+  kept.copilotkit = copilotkit;
   return null;
 }
 
@@ -108,7 +123,7 @@ test("the waiting card offers the private sign-in once the request exists", asyn
   const queries = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  const kept: Kept = {};
+  const kept = keeper();
   const tree = render(
     <Providers queries={queries}>
       <SignInTool />

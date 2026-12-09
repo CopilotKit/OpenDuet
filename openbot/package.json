@@ -60,6 +60,12 @@
     "tinyexec": "1.4.0",
     "ws": "8.23.1",
     "@modelcontextprotocol/server": "2.3.1",
-    "@modelcontextprotocol/core": "2.3.1"
+    "@modelcontextprotocol/core": "2.3.1",
+    "undici": "7.30.4",
+    "proxy-addr": "2.0.8",
+    "fast-uri": "3.1.9",
+    "body-parser": "2.4.0",
+    "systeminformation": "5.33.16",
+    "brace-expansion": "5.0.13"
   }
 }

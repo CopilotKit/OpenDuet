@@ -964,7 +964,29 @@ fn already_set_in(text: &str, keys: &[&str]) -> BTreeMap<String, String> {
     found
 }
 
+/// Refuse any settings path that is not a `.env` file reached without `..`.
+///
+/// Every caller passes `<deployment root>/.env`. This keeps a path built from anything else, such as
+/// a value that came from outside the app, from reading or replacing some other file.
+fn checked_env_path(path: &Path) -> std::io::Result<&Path> {
+    let named_env = path.file_name() == Some(std::ffi::OsStr::new(".env"));
+    let climbs = path
+        .components()
+        .any(|part| matches!(part, std::path::Component::ParentDir));
+    if !named_env || climbs {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!(
+                "{}: OpenBot settings live only in a .env file inside the deployment folder.",
+                path.display()
+            ),
+        ));
+    }
+    Ok(path)
+}
+
 pub fn read_already_set(path: &Path, keys: &[&str]) -> std::io::Result<BTreeMap<String, String>> {
+    let path = checked_env_path(path)?;
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
@@ -1060,6 +1082,7 @@ pub fn write(
     // copy would sit in the file forever, since `write` otherwise keeps every line it does not own.
     purge: &BTreeMap<String, String>,
 ) -> std::io::Result<()> {
+    let path = checked_env_path(path)?;
     // Each unquoted row is one setting. A line break in a model name must not become another
     // setting, and a refused update must leave the previous file untouched.
     if owned
@@ -1682,6 +1705,30 @@ HTTPS_PROXY=http://proxy:8080
             "the key was written twice"
         );
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn settings_are_read_and_written_only_through_a_dot_env_file() {
+        let dir = std::env::temp_dir().join(format!("openbot-env-guard-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let other = dir.join("secrets.txt");
+        std::fs::write(&other, "INTELLIGENCE_API_KEY=kept\n").unwrap();
+        let climbing = dir.join("sub").join("..").join(".env");
+
+        for path in [other.as_path(), climbing.as_path()] {
+            let read = read_already_set(path, &["INTELLIGENCE_API_KEY"]).unwrap_err();
+            assert_eq!(read.kind(), std::io::ErrorKind::InvalidInput);
+            assert!(already_set(path, &["INTELLIGENCE_API_KEY"]).is_empty());
+            let written = write(
+                path,
+                &BTreeMap::from([("APP_PORT".to_string(), "1".to_string())]),
+                &BTreeMap::new(),
+            )
+            .unwrap_err();
+            assert_eq!(written.kind(), std::io::ErrorKind::InvalidInput);
+        }
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "INTELLIGENCE_API_KEY=kept\n");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     fn env_at(dir: &std::path::Path) -> std::path::PathBuf {
