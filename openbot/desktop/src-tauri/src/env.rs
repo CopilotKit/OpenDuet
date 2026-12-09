@@ -921,7 +921,11 @@ fn carried(existing: &str) -> BTreeMap<String, String> {
         };
         let key = key.trim();
         let value = value.trim();
-        if MINTED.contains(&key) && usable(key, value) {
+        // A user can select their own tenant package in .env. Replacing it on Start can make
+        // the default package collide with the existing deployment's agents.
+        if (MINTED.contains(&key) && usable(key, value))
+            || (key == "TENANT_PACKAGE_DIR" && !value.is_empty())
+        {
             found.insert(key.to_string(), value.to_string());
         }
     }
@@ -1710,6 +1714,29 @@ HTTPS_PROXY=http://proxy:8080
             .find(|line| line.starts_with(&format!("{key}=")))
             .map(|line| line.split_once('=').unwrap().1.to_string())
             .unwrap_or_else(|| panic!("{key} is not in the file"))
+    }
+
+    #[test]
+    fn start_keeps_an_existing_tenant_package() {
+        let dir = tmp("tenant-package");
+        let path = env_at(&dir);
+        std::fs::write(&path, "TENANT_PACKAGE_DIR=../examples/openduet\n").unwrap();
+
+        write(&path, &fresh(), &BTreeMap::new()).unwrap();
+        let written = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            value_of(&written, "TENANT_PACKAGE_DIR"),
+            "../examples/openduet"
+        );
+        assert_eq!(written.matches("TENANT_PACKAGE_DIR=").count(), 1);
+
+        write(&path, &fresh(), &BTreeMap::new()).unwrap();
+        let restarted = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            value_of(&restarted, "TENANT_PACKAGE_DIR"),
+            "../examples/openduet"
+        );
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
