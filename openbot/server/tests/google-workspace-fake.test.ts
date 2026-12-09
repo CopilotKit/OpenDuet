@@ -10,6 +10,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import {
   type FakeGoogle,
+  redirectAllowed,
   type SentMessage,
   startFakeGoogle,
 } from "../../scripts/fake-google/server";
@@ -127,6 +128,34 @@ describe("the fake's own OAuth", () => {
     const response = await fetch(`${fake.url}/o/oauth2/v2/auth`);
     expect(await response.text()).toContain(
       "Fake Google: signed in as <strong>maya@marlowceramics.com</strong>",
+    );
+  });
+
+  test("consent refuses to send a person to a site that is not loopback", async () => {
+    const consent = await fetch(
+      `${fake.url}/o/oauth2/v2/auth?redirect_uri=${encodeURIComponent("https://attacker.example/cb")}`,
+      { redirect: "manual" },
+    );
+    expect(consent.status).toBe(400);
+    expect(consent.headers.get("location")).toBeNull();
+  });
+
+  test("only loopback and named origins are allowed redirect targets", () => {
+    const none = new Set<string>();
+    const named = new Set(["https://openbot.example.test"]);
+    expect(redirectAllowed("http://127.0.0.1:3001/cb", none)).toBe(true);
+    expect(redirectAllowed("http://localhost:3001/cb", none)).toBe(true);
+    expect(redirectAllowed("http://[::1]:3001/cb", none)).toBe(true);
+    expect(redirectAllowed("https://attacker.example/cb", none)).toBe(false);
+    expect(redirectAllowed("http://127.0.0.1.attacker.example/cb", none)).toBe(
+      false,
+    );
+    expect(redirectAllowed("javascript:alert(1)", none)).toBe(false);
+    expect(redirectAllowed("https://openbot.example.test/cb", named)).toBe(
+      true,
+    );
+    expect(redirectAllowed("https://openbot.example.test:8443/cb", named)).toBe(
+      false,
     );
   });
 

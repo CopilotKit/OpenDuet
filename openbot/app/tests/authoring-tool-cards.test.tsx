@@ -119,21 +119,38 @@ function serving(grant: string) {
 
 type Renderer = ComponentType<Record<string, unknown>>;
 type Handler = (args: unknown, context: unknown) => Promise<unknown>;
+type Instance = ReturnType<typeof useCopilotKit>["copilotkit"];
+/**
+ * What the SDK holds now, read live from its instance. Registering a tool does not re-render the
+ * provider's children, so a copy taken during a render can stay empty after the tool is there.
+ */
 type Kept = {
-  renderers: Map<string, Renderer>;
-  handlers: Map<string, Handler>;
+  copilotkit?: Instance;
+  renderers: { get(name: string): Renderer | undefined };
+  handlers: { get(name: string): Handler | undefined };
 };
 
-function Capture({ kept, names }: { kept: Kept; names: string[] }) {
+function keeper(): Kept {
+  const kept: Kept = {
+    renderers: {
+      get: (name) =>
+        kept.copilotkit?.renderToolCalls.find(
+          (candidate) => candidate.name === name,
+        )?.render as Renderer | undefined,
+    },
+    handlers: {
+      get: (name) =>
+        kept.copilotkit?.getTool({ toolName: name })?.handler as
+          | Handler
+          | undefined,
+    },
+  };
+  return kept;
+}
+
+function Capture({ kept }: { kept: Kept; names: string[] }) {
   const { copilotkit } = useCopilotKit();
-  for (const name of names) {
-    const entry = copilotkit.renderToolCalls.find(
-      (candidate) => candidate.name === name,
-    );
-    if (entry) kept.renderers.set(name, entry.render as Renderer);
-    const tool = copilotkit.getTool({ toolName: name });
-    if (tool?.handler) kept.handlers.set(name, tool.handler as Handler);
-  }
+  kept.copilotkit = copilotkit;
   return null;
 }
 
@@ -157,7 +174,7 @@ function Providers({ children }: { children: ReactNode }) {
 
 test("a proposed coworker named like an existing one says so", async () => {
   const release = serving(BOT_CREATOR_SLUG);
-  const kept: Kept = { renderers: new Map(), handlers: new Map() };
+  const kept = keeper();
   const tree = render(
     <Providers>
       <BotTools />
@@ -194,7 +211,7 @@ test("a proposed coworker named like an existing one says so", async () => {
 
 async function skillToolsLoaded() {
   const release = serving(SKILL_CREATOR_SLUG);
-  const kept: Kept = { renderers: new Map(), handlers: new Map() };
+  const kept = keeper();
   const names = ["save_skill", "list_skills", "read_skill"];
   const drawn = (card?: ReactNode) => (
     <Providers>

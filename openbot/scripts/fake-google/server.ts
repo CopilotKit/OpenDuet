@@ -702,9 +702,17 @@ export function startFakeGoogle(
     mailbox?: string;
     /** Print one line per request. Paths only: queries carry codes and states. */
     log?: boolean;
+    /**
+     * Origins, besides loopback ones, that consent may send a person back to, such as
+     * `https://openbot.example.test`. Loopback redirect URIs are always allowed.
+     */
+    redirectOrigins?: string[];
   } = {},
 ): FakeGoogle {
   const now = options.now ?? Date.now;
+  const redirectOrigins = new Set(
+    (options.redirectOrigins ?? []).map((origin) => new URL(origin).origin),
+  );
   const mailbox = options.mailbox ?? MAILBOX;
 
   let messages: StoredMessage[] = [];
@@ -948,6 +956,14 @@ export function startFakeGoogle(
       }
       if (!URL.canParse(redirectUri)) {
         return page("<p>Fake Google: redirect_uri is not a URL.</p>", 400);
+      }
+      // Consent is automatic here, so an open redirect_uri would let any link send a person, with a
+      // fresh code, to any site. Only loopback and origins named at start-up are allowed.
+      if (!redirectAllowed(redirectUri, redirectOrigins)) {
+        return page(
+          "<p>Fake Google: redirect_uri must be a loopback address or an origin passed with --redirect-origin.</p>",
+          400,
+        );
       }
       const code = token("fake-code-");
       const scope = url.searchParams.get("scope") || DEFAULT_SCOPE;
@@ -1256,7 +1272,20 @@ export function startFakeGoogle(
   };
 }
 
-/** `--port 4900` or `--port=4900`, and the same for `--host`. */
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/** True when consent may send the person back to `redirectUri`. */
+export function redirectAllowed(
+  redirectUri: string,
+  origins: ReadonlySet<string>,
+): boolean {
+  if (!URL.canParse(redirectUri)) return false;
+  const target = new URL(redirectUri);
+  if (target.protocol !== "http:" && target.protocol !== "https:") return false;
+  return LOOPBACK_HOSTS.has(target.hostname) || origins.has(target.origin);
+}
+
+/** `--port 4900` or `--port=4900`, and the same for `--host` and `--redirect-origin`. */
 function flag(name: string): string | undefined {
   const args = process.argv.slice(2);
   for (let index = 0; index < args.length; index++) {
@@ -1274,10 +1303,21 @@ if (import.meta.main) {
     console.error(`--port must be a port number, not ${flag("port")}.`);
     process.exit(1);
   }
+  const redirectOrigins = (flag("redirect-origin") ?? "")
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+  for (const origin of redirectOrigins) {
+    if (!URL.canParse(origin)) {
+      console.error(`--redirect-origin must be a URL origin, not ${origin}.`);
+      process.exit(1);
+    }
+  }
   const fake = startFakeGoogle({
     port,
     hostname: flag("host") ?? "127.0.0.1",
     log: true,
+    redirectOrigins,
   });
   console.log(
     [

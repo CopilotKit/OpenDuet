@@ -164,6 +164,10 @@ review and a 15:00 studio visit among others.
    bun openbot/scripts/fake-google/server.ts --port 4900
    ```
 
+   The fake sends you back only to a loopback address (`localhost`, `127.0.0.1` or `[::1]`). If
+   OpenBot runs at another address, name its origin, for example
+   `--redirect-origin https://openbot.example.test`. Separate more than one with commas.
+
 2. Point the connector at it in `openbot/.env`, then restart the API:
 
    ```sh
