@@ -4,4 +4,5 @@ uvicorn[standard]
 # harness (ag-ui-crewai 1.0.0 requires mcp<2), so it was held below 1.106.0. 1.112.2 no longer loads
 # `mcp` on the model call path, and it fixes the open litellm advisories (one critical). Checked
 # with mcp 1.30.0 installed: sync, streaming and tool calls all work.
-litellm>=1.112.9,<2
+# Pin the verified patch: later 1.113.0 and 1.114.0 releases are also affected.
+litellm==1.112.9

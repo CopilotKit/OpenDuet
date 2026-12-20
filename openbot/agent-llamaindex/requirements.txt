@@ -7,4 +7,5 @@ uvicorn[standard]
 # litellm 1.106.0 reached for `mcp` on every model call, so this harness held it below 1.106.0.
 # 1.112.2 no longer loads `mcp` on the model call path, and it fixes the open litellm advisories
 # (one critical). Checked sync, streaming and tool calls with and without mcp installed.
-litellm>=1.112.9,<2
+# Pin the verified patch: later 1.113.0 and 1.114.0 releases are also affected.
+litellm==1.112.9
