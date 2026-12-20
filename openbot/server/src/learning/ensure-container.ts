@@ -77,13 +77,13 @@ export function json(text: string): Record<string, unknown> {
   );
 }
 
-/** An Intelligence API origin: HTTPS, or HTTP on a loopback address, and nothing after the host. */
+/** A Platform API origin: HTTPS, or HTTP on a loopback address, and nothing after the host. */
 export function intelligenceApiOrigin(value: string): string {
   let url: URL;
   try {
     url = new URL(value);
   } catch {
-    throw new Error("Enter the Intelligence API origin as a complete URL.");
+    throw new Error("Enter the Platform API origin as a complete URL.");
   }
   if (
     url.username ||
@@ -98,7 +98,7 @@ export function intelligenceApiOrigin(value: string): string {
       ))
   ) {
     throw new Error(
-      "Use an HTTPS Intelligence API origin, or HTTP on localhost for local development. Paths and embedded credentials are not supported.",
+      "Use an HTTPS Platform API origin, or HTTP on localhost for local development. Paths and embedded credentials are not supported.",
     );
   }
   return url.origin;
