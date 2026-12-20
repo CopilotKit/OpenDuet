@@ -55,7 +55,7 @@ fn protocol_error() -> Problem {
 
 pub fn normalize_api_url(value: &str) -> Result<String, Problem> {
     let url = reqwest::Url::parse(value.trim())
-        .map_err(|_| Problem::plain("Enter a valid Intelligence API URL."))?;
+        .map_err(|_| Problem::plain("Enter a valid Platform API URL."))?;
     let loopback = url.host_str().is_some_and(|host| {
         host == "localhost"
             || host == "[::1]"
@@ -71,7 +71,7 @@ pub fn normalize_api_url(value: &str) -> Result<String, Problem> {
         || url.fragment().is_some()
     {
         return Err(Problem::plain(
-            "Use an HTTPS Intelligence API origin without a path, or HTTP on localhost.",
+            "Use an HTTPS Platform API origin without a path, or HTTP on localhost.",
         ));
     }
     Ok(url.as_str().trim_end_matches('/').to_string())

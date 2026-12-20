@@ -60,7 +60,7 @@ describe("runtime capabilities", () => {
     });
   });
 
-  // The runtime object holds the Intelligence API key and licence token. This endpoint has no
+  // The runtime object holds the Platform API key and licence token. This endpoint has no
   // authentication, so a projection bug here publishes deployment secrets to anyone who asks.
   test("never serves the Intelligence credentials", async () => {
     const response = await app.request("http://openbot.local/api/capabilities");
