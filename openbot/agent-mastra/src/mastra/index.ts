@@ -12,6 +12,7 @@
  * translation belongs on OpenBot's side, in one place, where every remote Bot is governed the same
  * way — not in each harness.
  */
+import "./normalize-provider-environment";
 import { Agent } from "@mastra/core/agent";
 import { Mastra } from "@mastra/core/mastra";
 import { registerApiRoute } from "@mastra/core/server";

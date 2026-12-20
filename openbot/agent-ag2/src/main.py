@@ -12,14 +12,14 @@ from model_providers import bot_settings
 
 from ag2 import Agent
 from ag2.ag_ui import AGUIStream
-from ag2.config import AnthropicConfig, OpenAIConfig
+from ag2.config import AnthropicConfig, OpenAICompletionsConfig
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 TOKEN_HEADER = "x-openbot-agent-token"
 
 
-def _config() -> AnthropicConfig | OpenAIConfig:
+def _config() -> AnthropicConfig | OpenAICompletionsConfig:
     """The provider the model screen chose, which AG2 reaches through a config of its own.
 
     `BOT_PROVIDER` is `anthropic` for an Anthropic key and `openai` otherwise, an OpenAI-compatible
@@ -35,7 +35,9 @@ def _config() -> AnthropicConfig | OpenAIConfig:
     # The same "" for OPENAI_BASE_URL, which Compose writes whenever the model screen chose a plain
     # OpenAI key. The SDK only defaults an absent URL; given "", every request fails to connect.
     base_url = (os.environ.get("OPENAI_BASE_URL") or "").strip() or "https://api.openai.com/v1"
-    return OpenAIConfig(model=model, base_url=base_url)
+    # AG2 1.4 aliases OpenAIConfig to Responses. This harness promises Chat Completions
+    # to both OpenAI-compatible endpoints and its caller-tool / learning-delivery protocol.
+    return OpenAICompletionsConfig(model=model, base_url=base_url)
 
 
 agent = Agent(
