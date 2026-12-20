@@ -13,7 +13,7 @@ pub struct SettingsRoot {
     selected: PathBuf,
     target: PathBuf,
     identity: same_file::Handle,
-    update: Mutex<()>,
+    update: Arc<Mutex<()>>,
 }
 
 fn recovery() -> io::Error {
@@ -29,19 +29,22 @@ impl SettingsRoot {
         require_ntfs(&dir)?;
         let identity = same_file::Handle::from_file(dir.try_clone()?.into_std_file())?;
         let target = std::fs::canonicalize(path)?;
+        let mut selected = SELECTED.get_or_init(Default::default).lock().unwrap();
+        // A repeated native selection must not create a second writer lock for the same target.
+        let update = selected
+            .get(&target)
+            .filter(|previous| previous.identity == identity)
+            .map(|previous| previous.update.clone())
+            .unwrap_or_default();
         let root = Arc::new(Self {
             dir,
             selected: path.to_path_buf(),
             target,
             identity,
-            update: Mutex::new(()),
+            update,
         });
         root.verify()?;
-        SELECTED
-            .get_or_init(Default::default)
-            .lock()
-            .unwrap()
-            .insert(root.target.clone(), root.clone());
+        selected.insert(root.target.clone(), root.clone());
         Ok(root)
     }
 
