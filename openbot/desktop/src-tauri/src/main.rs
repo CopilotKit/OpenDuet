@@ -13,8 +13,8 @@ mod test_support;
 
 use openbot_desktop_lib::{
     acquire, deployment, deployment_release, engine, env as openbot_env, harness, host_access,
-    install, preparation, problem::Problem, provider, pull_metrics, quiet, stack, supervise,
-    telemetry, tray, windows as win,
+    install, preparation, problem::Problem, provider, pull_metrics, quiet, settings_root, stack,
+    supervise, telemetry, tray, windows as win,
 };
 
 const QUIT_CLEANUP_NOTICE_FILE: &str = ".openbot-quit-cleanup-notice";
@@ -447,7 +447,7 @@ async fn prepare_installation(
     root: String,
     harness: Option<harness::HarnessChoice>,
 ) -> Result<(), Problem> {
-    let root = stack::root_from(&root);
+    let root = trusted_settings_root(&root)?;
     tauri::async_runtime::spawn_blocking(move || {
         let shell = app.state::<Shell>();
         let attempt = StartAttempt::begin(&shell)?;
@@ -1083,6 +1083,7 @@ fn require_existing_encryption_key(
         .model
         .is_some()
         || openbot_env::already_set(&root.join(".env"), &["DATABASE_URL"])
+            .map_err(|e| Problem::plain(e.to_string()))?
             .contains_key("DATABASE_URL");
     // A reinstall can remove every root-local marker and secret while Compose keeps its volume.
     // Only a verified fresh database may receive a newly minted encryption key.
@@ -1218,7 +1219,7 @@ async fn reset_leftover_database<R: tauri::Runtime>(
     confirmed: bool,
     app: tauri::AppHandle<R>,
 ) -> Result<(), Problem> {
-    let root = stack::root_from(&root);
+    let root = trusted_settings_root(&root)?;
     let shell = app.state::<Shell>();
     reset_leftover_database_with(
         &shell,
@@ -1255,7 +1256,7 @@ async fn start_stack<R: tauri::Runtime>(
     // Both registers on the way out: see `problem.rs`. Anything that still returns a bare string
     // converts to the plain half, so a path without its own sentence reads as it always did.
 ) -> Result<(), openbot_desktop_lib::problem::Problem> {
-    let root = stack::root_from(&root);
+    let root = trusted_settings_root(&root)?;
     start_stack_inner(
         app,
         root,
@@ -1655,9 +1656,13 @@ async fn stop_stack<R: tauri::Runtime>(
 ) -> Result<(), String> {
     // Inventory, held-child cleanup and Compose all block. Keep the complete shutdown off both
     // Tauri's event loop and its async workers, and resolve IPC only when shutdown has finished.
-    tauri::async_runtime::spawn_blocking(move || stop_everything(&app, &stack::root_from(&root)))
-        .await
-        .map_err(|error| format!("the shutdown did not run: {error}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        let effective = cleanup_root(&app.state::<Shell>(), &stack::root_from(&root));
+        settings_root::require(&effective).map_err(|e| e.to_string())?;
+        stop_everything(&app, &effective)
+    })
+    .await
+    .map_err(|error| format!("the shutdown did not run: {error}"))?
 }
 
 #[cfg(test)]
@@ -2450,6 +2455,7 @@ fn show_openbot_on<R: tauri::Runtime>(
     })?;
     let authority =
         openbot_env::already_set(&root.join(".env"), &["OPENBOT_ORGANIZATION_AUTH_URL"])
+            .map_err(|e| Problem::plain(e.to_string()))?
             .remove("OPENBOT_ORGANIZATION_AUTH_URL")
             .unwrap_or_default();
     let destination = if authority.is_empty() {
@@ -2627,7 +2633,9 @@ where
 
 #[tauri::command]
 fn already_running<R: tauri::Runtime>(app: tauri::AppHandle<R>, root: String) -> bool {
-    let root = stack::root_from(&root);
+    let Ok(root) = trusted_settings_root(&root) else {
+        return false;
+    };
     let shell = app.state::<Shell>();
     let _startup = shell.startup.lock().unwrap();
     !recovery_required_or_pending_quit_notice(&shell, &root)
@@ -2671,6 +2679,35 @@ fn last_failure<R: tauri::Runtime>(
     }
 }
 
+fn trusted_settings_root(typed: &str) -> Result<PathBuf, Problem> {
+    let root = stack::root_from(typed);
+    settings_root::require(&root).map_err(|e| Problem::plain(e.to_string()))?;
+    Ok(root)
+}
+
+#[tauri::command]
+async fn choose_settings_root(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(folder) = handle
+            .dialog()
+            .file()
+            .set_title("Choose the OpenBot installation folder")
+            .blocking_pick_folder()
+        else {
+            return Ok(None);
+        };
+        let path = folder.into_path().map_err(|e| e.to_string())?;
+        let selected = openbot_desktop_lib::settings_root::SettingsRoot::select_native(&path)
+            .map_err(|e| e.to_string())?;
+        remember_selected_root(&handle.state::<Shell>(), selected.target());
+        Ok(Some(selected.target().to_string_lossy().into_owned()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 fn default_root() -> String {
     stack::default_root().to_string_lossy().into_owned()
@@ -2702,7 +2739,7 @@ async fn ask_the_bot<R: tauri::Runtime>(
     root: String,
     question: String,
 ) -> Result<String, openbot_desktop_lib::problem::Problem> {
-    let result = ask_the_bot_inner(stack::root_from(&root), question).await;
+    let result = ask_the_bot_inner(trusted_settings_root(&root)?, question).await;
     if result.is_ok() {
         desktop_telemetry::record(&app, telemetry::EventData::Activated);
     } else {
@@ -2834,16 +2871,17 @@ anywhere, and only the settings the wizard asks about are read.
 fn already_configured<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     root: String,
-) -> AlreadyConfigured {
-    let mut configured = already_configured_for_root(root);
+) -> Result<AlreadyConfigured, Problem> {
+    trusted_settings_root(&root)?;
+    let mut configured = already_configured_for_root(root)?;
     configured.auto_start = !app
         .state::<Shell>()
         .stopped_in_session
         .load(std::sync::atomic::Ordering::SeqCst);
-    configured
+    Ok(configured)
 }
 
-fn already_configured_for_root(root: String) -> AlreadyConfigured {
+fn already_configured_for_root(root: String) -> Result<AlreadyConfigured, Problem> {
     let root = stack::root_from(&root);
     let env_file = root.join(".env");
     let mut values = openbot_desktop_lib::vault::already_given_file_only(
@@ -2868,7 +2906,8 @@ fn already_configured_for_root(root: String) -> AlreadyConfigured {
             "BOT_MODEL",
             "CLAUDE_CODE_OAUTH_TOKEN",
         ],
-    );
+    )
+    .map_err(|e| Problem::plain(e.to_string()))?;
 
     use openbot_desktop_lib::saved_intent::{Category, SavedIntent};
     let intent = SavedIntent::read(&root);
@@ -2876,7 +2915,7 @@ fn already_configured_for_root(root: String) -> AlreadyConfigured {
         (file_present || intent.categories.contains(&category)).then_some(true)
     };
     let claude_plan = values.remove("CLAUDE_CODE_OAUTH_TOKEN").is_some();
-    AlreadyConfigured {
+    Ok(AlreadyConfigured {
         launch: preparation::launch(&root),
         installation: preparation::installation(&root),
         auto_start: true,
@@ -2911,7 +2950,7 @@ fn already_configured_for_root(root: String) -> AlreadyConfigured {
             model: intent.model,
         },
         values,
-    }
+    })
 }
 
 /// The harness picker's rows. Data, so the screen is a list and not twelve branches.
@@ -2926,7 +2965,7 @@ fn harnesses() -> Vec<harness::Harness> {
 /// that on the UI thread is a window that stops repainting mid-setup.
 #[tauri::command]
 async fn begin_claude_sign_in(app: tauri::AppHandle, root: String) -> Result<String, Problem> {
-    let root = stack::root_from(&root);
+    let root = trusted_settings_root(&root)?;
     remember_selected_root(&app.state::<Shell>(), &root);
     /*
      * The image is decided here, not by the window, and it is the Claude Agent SDK harness whatever
@@ -2994,7 +3033,7 @@ async fn begin_chatgpt_sign_in(
     app: tauri::AppHandle,
     root: String,
 ) -> Result<String, openbot_desktop_lib::problem::Problem> {
-    let root = stack::root_from(&root);
+    let root = trusted_settings_root(&root)?;
     remember_selected_root(&app.state::<Shell>(), &root);
     #[cfg(target_os = "linux")]
     let service_app = app.clone();
@@ -3049,7 +3088,7 @@ async fn begin_self_hosted_intelligence_sign_in(
     root: String,
     api_url: String,
 ) -> Result<Vec<openbot_desktop_lib::intelligence::Project>, Problem> {
-    let root = stack::root_from(&root);
+    let root = trusted_settings_root(&root)?;
     let shell = app.state::<Shell>();
     remember_selected_root(&shell, &root);
     cancel_self_hosted_sign_in(&shell);
@@ -3098,7 +3137,7 @@ async fn finish_self_hosted_intelligence_sign_in(
     root: String,
     project: String,
 ) -> Result<String, Problem> {
-    let root = stack::root_from(&root);
+    let root = trusted_settings_root(&root)?;
     let signing = app
         .state::<Shell>()
         .self_hosted_intelligence
@@ -3238,7 +3277,7 @@ async fn begin_organization_sign_in(
     authority_url: String,
     provider: String,
 ) -> Result<String, Problem> {
-    let root = stack::root_from(&root);
+    let root = trusted_settings_root(&root)?;
     let handle = app.clone();
     let url = tauri::async_runtime::spawn_blocking(move || {
         let shell = handle.state::<Shell>();
@@ -3250,6 +3289,7 @@ async fn begin_organization_sign_in(
         }
         let configured =
             openbot_env::already_set(&root.join(".env"), &["OPENBOT_ORGANIZATION_AUTH_URL"])
+                .map_err(|e| Problem::plain(e.to_string()))?
                 .remove("OPENBOT_ORGANIZATION_AUTH_URL")
                 .unwrap_or_default();
         if configured.trim() != authority_url.trim() {
@@ -3277,7 +3317,7 @@ async fn finish_organization_sign_in(
     app: tauri::AppHandle,
     root: String,
 ) -> Result<openbot_desktop_lib::organization_auth::OrganizationUser, Problem> {
-    let root = stack::root_from(&root);
+    let root = trusted_settings_root(&root)?;
     tauri::async_runtime::spawn_blocking(move || {
         let shell = app.state::<Shell>();
         let generation = shell.generation.load(std::sync::atomic::Ordering::SeqCst);
@@ -3298,7 +3338,9 @@ async fn finish_organization_sign_in(
 
 #[tauri::command]
 fn cancel_organization_sign_in(root: String) {
-    openbot_desktop_lib::organization_auth::cancel(&stack::root_from(&root));
+    if let Ok(root) = trusted_settings_root(&root) {
+        openbot_desktop_lib::organization_auth::cancel(&root);
+    }
 }
 
 /// The model screen's rows. Independent of the picker above, and required to stay that way: no
@@ -3314,7 +3356,10 @@ async fn begin_model_oauth(
     provider: String,
 ) -> Result<openbot_desktop_lib::provider_oauth::Authorization, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        openbot_desktop_lib::provider_oauth::begin(&stack::root_from(&root), &provider)
+        openbot_desktop_lib::provider_oauth::begin(
+            &trusted_settings_root(&root).map_err(|e| e.said)?,
+            &provider,
+        )
     })
     .await
     .map_err(|e| e.to_string())?
@@ -3768,6 +3813,7 @@ fn main() {
             already_running,
             last_failure,
             default_root,
+            choose_settings_root,
             selected_root,
             harnesses,
             providers,
@@ -3813,14 +3859,7 @@ fn main() {
         })
         .setup(|app| {
             desktop_telemetry::initialize(app.handle());
-            if let Some(root) = app
-                .path()
-                .app_config_dir()
-                .ok()
-                .and_then(|config| preparation::selected_root(&config))
-            {
-                remember_selected_root(&app.state::<Shell>(), &root);
-            }
+            // Persisted paths carry no directory capability. Require native reselection each session.
             // Where the Compose provider OpenBot installs itself lives, told once so every engine
             // command can put it on the child's PATH. Before anything asks for an engine.
             engine::tools_live_in(engine::tools_dir_under(&acquire::download_dir(
@@ -3964,6 +4003,19 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn renderer_root_is_not_a_native_settings_selection() {
+        let root = crate::test_support::temp_root("renderer-without-native-consent");
+        std::fs::create_dir_all(&root).unwrap();
+        let typed = root.to_string_lossy().into_owned();
+        assert!(super::trusted_settings_root(&typed).is_err());
+        let selected =
+            openbot_desktop_lib::settings_root::SettingsRoot::select_native(&root).unwrap();
+        assert!(super::trusted_settings_root(&selected.target().to_string_lossy()).is_ok());
+        drop(selected);
+        crate::test_support::remove_settings_root(root).unwrap();
+    }
+
     use super::*;
     use std::io::{Read, Write};
 
@@ -3974,6 +4026,7 @@ mod tests {
         use std::collections::BTreeMap;
         let root = temp_root("learning-default-env");
         std::fs::create_dir_all(&root).unwrap();
+        openbot_desktop_lib::settings_root::SettingsRoot::select_native(&root).unwrap();
         let proof = openbot_desktop_lib::intelligence::ProvisionedConnection {
             api_key: "runtime-key".into(),
             api_url: "https://api.intelligence.example".into(),
@@ -4011,7 +4064,7 @@ mod tests {
                 assert_eq!(read.get("CPK_INTELLIGENCE_SKILLS_REVISION").map(String::as_str), Some("7"));
             }
         }
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -4424,6 +4477,7 @@ mod tests {
     fn stop_retains_completed_installation_and_disables_only_automatic_start() {
         let root = temp_root("stopped-completed-installation");
         std::fs::create_dir_all(&root).unwrap();
+        openbot_desktop_lib::settings_root::SettingsRoot::select_native(&root).unwrap();
         std::fs::write(root.join(preparation::FILE), "{}").unwrap();
         preparation::record_launch(
             &root,
@@ -4440,12 +4494,11 @@ mod tests {
         app.state::<Shell>()
             .stopped_in_session
             .store(true, std::sync::atomic::Ordering::SeqCst);
-        let configured = serde_json::to_value(already_configured(
-            app.handle().clone(),
-            root.to_string_lossy().into_owned(),
-        ))
+        let configured = serde_json::to_value(
+            already_configured(app.handle().clone(), root.to_string_lossy().into_owned()).unwrap(),
+        )
         .unwrap();
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
         assert_eq!(configured["launch"]["harness"]["id"], "mastra");
         assert_eq!(configured["autoStart"], false);
     }
@@ -4454,6 +4507,7 @@ mod tests {
     fn public_already_configured_reads_only_passive_files() {
         let root = temp_root("public-passive-boundary");
         std::fs::create_dir_all(&root).unwrap();
+        openbot_desktop_lib::settings_root::SettingsRoot::select_native(&root).unwrap();
         std::fs::write(
             root.join(".env"),
             "INTELLIGENCE_API_URL=https://synthetic.example\n",
@@ -4473,12 +4527,12 @@ mod tests {
             }
             for legacy in ["", "INTELLIGENCE_API_KEY=synthetic-cpk\nOPENAI_API_KEY=synthetic-openai\nANTHROPIC_API_KEY=synthetic-anthropic\nCLAUDE_CODE_OAUTH_TOKEN=synthetic-claude\n"] {
                 std::fs::write(root.join(".env"), format!("INTELLIGENCE_API_URL=https://synthetic.example\n{legacy}")).unwrap();
-                let configured = already_configured_for_root(root.to_string_lossy().into_owned());
+                let configured = already_configured_for_root(root.to_string_lossy().into_owned()).unwrap();
                 assert_eq!(configured.values["INTELLIGENCE_API_URL"], "https://synthetic.example");
                 assert!(!configured.values.contains_key("CLAUDE_CODE_OAUTH_TOKEN"));
             }
         }
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -4489,11 +4543,12 @@ mod tests {
         let _path = SerializedPath::set_only_with("docker", "installation-boundary");
         let root = temp_root("launch-without-installation");
         std::fs::create_dir_all(&root).unwrap();
+        openbot_desktop_lib::settings_root::SettingsRoot::select_native(&root).unwrap();
         let address = engine::Address::new(engine::Engine::Docker, None);
         let secrets = stack::Secrets::new();
         let up = stack::up(&address, &root, false, stack::BundledBots::none(), &secrets);
         let migrate = stack::migrate(&address, &root, &secrets);
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
         assert!(up.is_ok(), "{up:?}");
         assert!(migrate.is_ok(), "{migrate:?}");
     }
@@ -4515,7 +4570,7 @@ mod tests {
             std::fs::read_to_string(root.join("docker-compose.yml")).unwrap(),
             "services: {}\n"
         );
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -4523,7 +4578,9 @@ mod tests {
         let default = temp_root("signin-default-root");
         let selected = temp_root("signin-selected-root");
         std::fs::create_dir_all(&default).unwrap();
+        openbot_desktop_lib::settings_root::SettingsRoot::select_native(&default).unwrap();
         std::fs::create_dir_all(&selected).unwrap();
+        openbot_desktop_lib::settings_root::SettingsRoot::select_native(&selected).unwrap();
         std::fs::write(default.join("manifest.json"), "poisoned-default").unwrap();
         let reference_root = std::cell::RefCell::new(None);
 
@@ -4550,14 +4607,15 @@ mod tests {
             std::fs::read_to_string(default.join("manifest.json")).unwrap(),
             "poisoned-default"
         );
-        let _ = std::fs::remove_dir_all(default);
-        let _ = std::fs::remove_dir_all(selected);
+        let _ = crate::test_support::remove_settings_root(default);
+        let _ = crate::test_support::remove_settings_root(selected);
     }
 
     #[test]
     fn command_roots_trim_paste_padding_and_preserve_interior_spaces() {
         let root = temp_root("openbot-command-root My Files");
         std::fs::create_dir_all(&root).unwrap();
+        openbot_desktop_lib::settings_root::SettingsRoot::select_native(&root).unwrap();
         std::fs::write(root.join("settings-marker"), "this deployment").unwrap();
         for typed in [
             root.display().to_string(),
@@ -4569,7 +4627,7 @@ mod tests {
                 "this deployment"
             );
         }
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -4597,26 +4655,28 @@ mod tests {
     fn already_configured_trims_pasted_root_and_preserves_interior_spaces() {
         let root = temp_root("openbot-pasted-root My Files");
         std::fs::create_dir_all(&root).unwrap();
+        openbot_desktop_lib::settings_root::SettingsRoot::select_native(&root).unwrap();
         std::fs::write(
             root.join(".env"),
             "INTELLIGENCE_API_URL=https://trim.example.test\n",
         )
         .unwrap();
         let typed = format!(" \n{}\t ", root.display());
-        let configured = already_configured_for_root(typed);
-        let normal = already_configured_for_root(root.to_string_lossy().into_owned());
+        let configured = already_configured_for_root(typed).unwrap();
+        let normal = already_configured_for_root(root.to_string_lossy().into_owned()).unwrap();
         assert_eq!(configured.values, normal.values);
         assert_eq!(
             configured.values.get("INTELLIGENCE_API_URL"),
             Some(&"https://trim.example.test".to_string())
         );
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
     fn already_configured_returns_file_values_and_saved_indicators() {
         let root = temp_root("openbot-already-configured");
         std::fs::create_dir_all(&root).unwrap();
+        openbot_desktop_lib::settings_root::SettingsRoot::select_native(&root).unwrap();
         std::fs::write(
             root.join(".env"),
             "INTELLIGENCE_API_KEY=file-cpk\nOPENAI_API_KEY=file-openai\nOPENAI_BASE_URL=https://models.example/v1\n",
@@ -4629,7 +4689,7 @@ mod tests {
         )
         .unwrap();
 
-        let configured = already_configured_for_root(root.to_string_lossy().into_owned());
+        let configured = already_configured_for_root(root.to_string_lossy().into_owned()).unwrap();
 
         assert_eq!(
             configured.values.get("INTELLIGENCE_API_KEY"),
@@ -4643,24 +4703,25 @@ mod tests {
         assert_eq!(configured.saved.model_api_keys.openai, Some(true));
         assert_eq!(configured.saved.model_sessions.openai, Some(true));
         assert_eq!(configured.saved.model_sessions.anthropic, None);
-        let _ = std::fs::remove_dir_all(root);
+        let _ = crate::test_support::remove_settings_root(root);
     }
 
     #[test]
     fn already_configured_reports_legacy_anthropic_plan_without_returning_token() {
         let root = temp_root("openbot-already-configured-anthropic-session");
         std::fs::create_dir_all(&root).unwrap();
+        openbot_desktop_lib::settings_root::SettingsRoot::select_native(&root).unwrap();
 
         std::fs::write(
             root.join(".env"),
             "CLAUDE_CODE_OAUTH_TOKEN=synthetic-legacy-plan\n",
         )
         .unwrap();
-        let configured = already_configured_for_root(root.to_string_lossy().into_owned());
+        let configured = already_configured_for_root(root.to_string_lossy().into_owned()).unwrap();
 
         assert_eq!(configured.saved.model_sessions.anthropic, Some(true));
         assert!(!configured.values.contains_key("CLAUDE_CODE_OAUTH_TOKEN"));
-        let _ = std::fs::remove_dir_all(root);
+        let _ = crate::test_support::remove_settings_root(root);
     }
 
     #[test]
@@ -4701,6 +4762,7 @@ mod tests {
     fn passive_metadata_and_legacy_hints_are_root_and_provider_scoped() {
         let root = temp_root("public-intent-cases");
         std::fs::create_dir_all(&root).unwrap();
+        openbot_desktop_lib::settings_root::SettingsRoot::select_native(&root).unwrap();
         for input in [
             None,
             Some("bad json"),
@@ -4709,7 +4771,7 @@ mod tests {
             if let Some(input) = input {
                 std::fs::write(root.join(openbot_desktop_lib::saved_intent::FILE), input).unwrap();
             }
-            let unknown = already_configured_for_root(root.to_string_lossy().into_owned());
+            let unknown = already_configured_for_root(root.to_string_lossy().into_owned()).unwrap();
             assert_eq!(unknown.saved.intelligence_api_key, None);
             assert_eq!(unknown.saved.model_sessions.anthropic, None);
         }
@@ -4718,7 +4780,7 @@ mod tests {
             r#"{"version":1,"categories":["intelligence","claude-plan"],"model":"claude-plan"}"#,
         )
         .unwrap();
-        let recorded = already_configured_for_root(root.to_string_lossy().into_owned());
+        let recorded = already_configured_for_root(root.to_string_lossy().into_owned()).unwrap();
         assert_eq!(recorded.saved.intelligence_api_key, Some(true));
         assert_eq!(recorded.saved.model_sessions.anthropic, Some(true));
         assert_eq!(recorded.saved.model_api_keys.anthropic, None);
@@ -4728,16 +4790,17 @@ mod tests {
             temp_root("different-public-root")
                 .to_string_lossy()
                 .into_owned(),
-        );
+        )
+        .unwrap();
         assert_eq!(fresh.saved.model_sessions.anthropic, None);
         std::fs::write(
             root.join(".env"),
             "ANTHROPIC_API_KEY=synthetic-legacy-anthropic\n",
         )
         .unwrap();
-        let legacy = already_configured_for_root(root.to_string_lossy().into_owned());
+        let legacy = already_configured_for_root(root.to_string_lossy().into_owned()).unwrap();
         assert_eq!(legacy.saved.model_api_keys.anthropic, Some(true));
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -4796,6 +4859,7 @@ mod tests {
         }
         // A missing or unreadable ChatGPT file is an action error; no API-key resolver is called.
         std::fs::create_dir_all(&root).unwrap();
+        openbot_desktop_lib::settings_root::SettingsRoot::select_native(&root).unwrap();
         for unreadable in [false, true] {
             if unreadable {
                 std::fs::create_dir_all(root.join(openbot_env::CHATGPT_STORE_FILE)).unwrap();
@@ -4815,7 +4879,7 @@ mod tests {
             ))
             .is_err());
         }
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -4850,7 +4914,7 @@ mod tests {
                 }
             );
         }
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -4910,8 +4974,8 @@ mod tests {
             Some("agent-b")
         );
 
-        std::fs::remove_dir_all(root_a).unwrap();
-        std::fs::remove_dir_all(root_b).unwrap();
+        crate::test_support::remove_settings_root(root_a).unwrap();
+        crate::test_support::remove_settings_root(root_b).unwrap();
     }
 
     #[test]
@@ -4943,7 +5007,7 @@ mod tests {
             "{problem:?}"
         );
         assert!(root.join(".env").is_dir());
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -4964,7 +5028,7 @@ mod tests {
             "{problem:?}"
         );
         assert!(root.join(".env").is_dir());
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -4972,6 +5036,7 @@ mod tests {
         for marker in ["database", "model"] {
             let root = temp_root(&format!("unusable-existing-encryption-key-{marker}"));
             std::fs::create_dir_all(&root).unwrap();
+            openbot_desktop_lib::settings_root::SettingsRoot::select_native(&root).unwrap();
             if marker == "database" {
                 std::fs::write(
                     root.join(".env"),
@@ -5012,7 +5077,7 @@ mod tests {
                     "{marker}: {original:?}"
                 );
             }
-            std::fs::remove_dir_all(root).unwrap();
+            crate::test_support::remove_settings_root(root).unwrap();
         }
     }
 
@@ -5020,6 +5085,7 @@ mod tests {
     fn configured_root_without_original_key_is_rejected_but_fresh_root_is_allowed() {
         let root = temp_root("valid-existing-encryption-key");
         std::fs::create_dir_all(&root).unwrap();
+        openbot_desktop_lib::settings_root::SettingsRoot::select_native(&root).unwrap();
         assert!(
             require_existing_encryption_key(&root, &std::collections::BTreeMap::new(), || Ok(
                 false
@@ -5050,13 +5116,14 @@ mod tests {
         })
         .is_ok());
         assert_eq!(secrets["KEY_ENCRYPTION_KEY"], original);
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
     fn leftover_database_recovery_is_offered_only_for_a_proven_fresh_root() {
         let root = temp_root("leftover-database-offer");
         std::fs::create_dir_all(&root).unwrap();
+        openbot_desktop_lib::settings_root::SettingsRoot::select_native(&root).unwrap();
         let error = require_existing_encryption_key_with_recovery(
             &root,
             &stack::Secrets::new(),
@@ -5108,13 +5175,14 @@ mod tests {
             || panic!("original key needs no reset")
         )
         .is_ok());
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
     fn leftover_database_reset_rechecks_confirmation_configuration_key_and_ownership() {
         let root = temp_root("leftover-database-command");
         std::fs::create_dir_all(&root).unwrap();
+        openbot_desktop_lib::settings_root::SettingsRoot::select_native(&root).unwrap();
         let shell = Shell::default();
         let offer = || {
             *shell.leftover_database.lock().unwrap() = Some(LeftoverDatabase {
@@ -5248,7 +5316,7 @@ mod tests {
             }
         )
         .is_ok());
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -5260,6 +5328,7 @@ mod tests {
         }
         let root = temp_root("leftover-database-affinity");
         std::fs::create_dir_all(&root).unwrap();
+        openbot_desktop_lib::settings_root::SettingsRoot::select_native(&root).unwrap();
         let shell = Shell::default();
         let original =
             engine::Address::new(engine::Engine::Podman, Some("original-machine".into()));
@@ -5330,7 +5399,7 @@ mod tests {
             shell.leftover_database.lock().unwrap().is_none(),
             "successful reset consumes the offer"
         );
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     /// Real engine boundary: all root metadata can disappear while a named volume survives.
@@ -5340,6 +5409,7 @@ mod tests {
     fn surviving_postgres_volume_blocks_fresh_root_without_key() {
         let root = temp_root("encryption-key-volume-reinstall");
         std::fs::create_dir_all(&root).unwrap();
+        openbot_desktop_lib::settings_root::SettingsRoot::select_native(&root).unwrap();
         let project = format!(
             "openbot-key-reinstall-fixture-{}-{}",
             std::process::id(),
@@ -5476,7 +5546,7 @@ mod tests {
             .args(["volume", "rm", &volume])
             .output()
             .unwrap();
-        std::fs::remove_dir_all(&root).unwrap();
+        crate::test_support::remove_settings_root(&root).unwrap();
         assert!(
             stopped.status.success(),
             "stop only the isolated fixture project"
@@ -5504,6 +5574,7 @@ mod tests {
         ] {
             let root = temp_root(&format!("openbot-missing-saved-{provider}"));
             std::fs::create_dir_all(&root).unwrap();
+            openbot_desktop_lib::settings_root::SettingsRoot::select_native(&root).unwrap();
             let mut trace = Vec::new();
 
             let result = start_stack_credential_with(
@@ -5534,7 +5605,7 @@ mod tests {
             );
             assert_eq!(problem.said, expected);
             assert_eq!(trace, [format!("saved-secret:{}", saved_api_key(provider))]);
-            let _ = std::fs::remove_dir_all(root);
+            let _ = crate::test_support::remove_settings_root(root);
         }
     }
 
@@ -5546,6 +5617,7 @@ mod tests {
         ] {
             let root = temp_root(&format!("openbot-present-saved-{provider}"));
             std::fs::create_dir_all(&root).unwrap();
+            openbot_desktop_lib::settings_root::SettingsRoot::select_native(&root).unwrap();
 
             let credential = start_stack_credential_with(
                 &root,
@@ -5577,7 +5649,7 @@ mod tests {
                 }
                 other => panic!("unexpected credential: {other:?}"),
             }
-            let _ = std::fs::remove_dir_all(root);
+            let _ = crate::test_support::remove_settings_root(root);
         }
     }
 
@@ -5635,11 +5707,12 @@ mod tests {
     fn saved_compatible_endpoint_roundtrips_public_settings_and_scoped_key() {
         let root = temp_root("compatible-roundtrip");
         std::fs::create_dir_all(&root).unwrap();
+        openbot_desktop_lib::settings_root::SettingsRoot::select_native(&root).unwrap();
         let mut chosen = compatible_choice(Some("https://models.example/v1"), Some("local-model"));
         chosen.api_key = Some("synthetic-endpoint-key".into());
         let credential = chosen.into_credential(&root).unwrap();
         persist_endpoint_fixture(&root, &credential);
-        let configured = already_configured_for_root(root.to_string_lossy().into_owned());
+        let configured = already_configured_for_root(root.to_string_lossy().into_owned()).unwrap();
         assert_eq!(
             configured.values.get("BOT_MODEL").map(String::as_str),
             Some("local-model")
@@ -5678,13 +5751,14 @@ mod tests {
                 "different root must not read a credential"
             ))
             .is_err());
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
     fn stale_endpoint_hint_cannot_relabel_another_endpoints_stored_key() {
         let root = temp_root("compatible-stale-record");
         std::fs::create_dir_all(&root).unwrap();
+        openbot_desktop_lib::settings_root::SettingsRoot::select_native(&root).unwrap();
         let credential = openbot_env::ModelCredential::Compatible {
             base_url: "https://models.example/v1".into(),
             container_base_url: None,
@@ -5710,7 +5784,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(reads, 1);
         assert!(!error.said.contains("synthetic-other-key"));
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -5996,8 +6070,10 @@ mod tests {
         let active = temp_root("openbot-active-stop-root");
         let fallback = temp_root("openbot-default-stop-root");
         std::fs::create_dir_all(&active).unwrap();
+        openbot_desktop_lib::settings_root::SettingsRoot::select_native(&active).unwrap();
         std::fs::write(active.join("docker-compose.yml"), "services: {}\n").unwrap();
         std::fs::create_dir_all(&fallback).unwrap();
+        openbot_desktop_lib::settings_root::SettingsRoot::select_native(&fallback).unwrap();
         let shell = Shell::default();
         *shell.root.lock().unwrap() = Some(active.clone());
         let selected = shutdown_root(&shell, &fallback);
@@ -6008,8 +6084,8 @@ mod tests {
 
         assert_compose_down_ran_under(&record, &active);
         assert!(shell.root.lock().unwrap().is_none());
-        let _ = std::fs::remove_dir_all(active);
-        let _ = std::fs::remove_dir_all(fallback);
+        let _ = crate::test_support::remove_settings_root(active);
+        let _ = crate::test_support::remove_settings_root(fallback);
     }
 
     #[test]
@@ -6023,8 +6099,10 @@ mod tests {
         let active = temp_root("openbot-active-quit-root");
         let fallback = temp_root("openbot-default-quit-root");
         std::fs::create_dir_all(&active).unwrap();
+        openbot_desktop_lib::settings_root::SettingsRoot::select_native(&active).unwrap();
         std::fs::write(active.join("docker-compose.yml"), "services: {}\n").unwrap();
         std::fs::create_dir_all(&fallback).unwrap();
+        openbot_desktop_lib::settings_root::SettingsRoot::select_native(&fallback).unwrap();
         let shell = Shell::default();
         *shell.root.lock().unwrap() = Some(active.clone());
         let selected = shutdown_root(&shell, &fallback);
@@ -6035,8 +6113,8 @@ mod tests {
 
         assert_compose_down_ran_under(&record, &active);
         assert!(shell.root.lock().unwrap().is_none());
-        let _ = std::fs::remove_dir_all(active);
-        let _ = std::fs::remove_dir_all(fallback);
+        let _ = crate::test_support::remove_settings_root(active);
+        let _ = crate::test_support::remove_settings_root(fallback);
     }
 
     #[test]
@@ -6044,8 +6122,10 @@ mod tests {
         let active = temp_root("openbot-active-stop-failures");
         let fallback = temp_root("openbot-default-stop-failures");
         std::fs::create_dir_all(&active).unwrap();
+        openbot_desktop_lib::settings_root::SettingsRoot::select_native(&active).unwrap();
         std::fs::write(active.join("docker-compose.yml"), "services: {}\n").unwrap();
         std::fs::create_dir_all(&fallback).unwrap();
+        openbot_desktop_lib::settings_root::SettingsRoot::select_native(&fallback).unwrap();
         let shell = Shell::default();
         *shell.root.lock().unwrap() = Some(active.clone());
         let phases = std::cell::RefCell::new(Vec::new());
@@ -6086,8 +6166,8 @@ mod tests {
             "{problem}"
         );
         assert_eq!(shell.root.lock().unwrap().as_ref(), Some(&active));
-        let _ = std::fs::remove_dir_all(active);
-        let _ = std::fs::remove_dir_all(fallback);
+        let _ = crate::test_support::remove_settings_root(active);
+        let _ = crate::test_support::remove_settings_root(fallback);
     }
 
     #[test]
@@ -6095,8 +6175,10 @@ mod tests {
         let active = temp_root("openbot-active-exit-failures");
         let fallback = temp_root("openbot-default-exit-failures");
         std::fs::create_dir_all(&active).unwrap();
+        openbot_desktop_lib::settings_root::SettingsRoot::select_native(&active).unwrap();
         std::fs::write(active.join("docker-compose.yml"), "services: {}\n").unwrap();
         std::fs::create_dir_all(&fallback).unwrap();
+        openbot_desktop_lib::settings_root::SettingsRoot::select_native(&fallback).unwrap();
         let shell = Shell::default();
         *shell.root.lock().unwrap() = Some(active.clone());
         let phases = std::cell::RefCell::new(Vec::new());
@@ -6136,8 +6218,8 @@ mod tests {
             "{failures:?}"
         );
         assert_eq!(shell.root.lock().unwrap().as_ref(), Some(&active));
-        let _ = std::fs::remove_dir_all(active);
-        let _ = std::fs::remove_dir_all(fallback);
+        let _ = crate::test_support::remove_settings_root(active);
+        let _ = crate::test_support::remove_settings_root(fallback);
     }
 
     #[test]
@@ -6155,8 +6237,8 @@ mod tests {
             shell.selected_root.lock().unwrap().as_ref(),
             Some(&selected)
         );
-        let _ = std::fs::remove_dir_all(selected);
-        let _ = std::fs::remove_dir_all(fallback);
+        let _ = crate::test_support::remove_settings_root(selected);
+        let _ = crate::test_support::remove_settings_root(fallback);
     }
 
     #[test]
@@ -6173,8 +6255,8 @@ mod tests {
             shell.selected_root.lock().unwrap().as_ref(),
             Some(&selected)
         );
-        let _ = std::fs::remove_dir_all(selected);
-        let _ = std::fs::remove_dir_all(fallback);
+        let _ = crate::test_support::remove_settings_root(selected);
+        let _ = crate::test_support::remove_settings_root(fallback);
     }
 
     #[test]
@@ -6189,7 +6271,7 @@ mod tests {
             shell.selected_root.lock().unwrap().as_ref(),
             Some(&fallback)
         );
-        let _ = std::fs::remove_dir_all(fallback);
+        let _ = crate::test_support::remove_settings_root(fallback);
     }
 
     #[test]
@@ -6197,7 +6279,9 @@ mod tests {
         let selected = temp_root("openbot-selected-stop-exit");
         let fallback = temp_root("openbot-default-stop-exit");
         std::fs::create_dir_all(&selected).unwrap();
+        openbot_desktop_lib::settings_root::SettingsRoot::select_native(&selected).unwrap();
         std::fs::create_dir_all(&fallback).unwrap();
+        openbot_desktop_lib::settings_root::SettingsRoot::select_native(&fallback).unwrap();
         std::fs::write(fallback.join("sentinel"), "default-root-untouched").unwrap();
         let shell = Shell::default();
         *shell.root.lock().unwrap() = Some(selected.clone());
@@ -6254,8 +6338,8 @@ mod tests {
             std::fs::read_to_string(fallback.join("sentinel")).unwrap(),
             "default-root-untouched"
         );
-        let _ = std::fs::remove_dir_all(selected);
-        let _ = std::fs::remove_dir_all(fallback);
+        let _ = crate::test_support::remove_settings_root(selected);
+        let _ = crate::test_support::remove_settings_root(fallback);
     }
 
     // End-to-end command tests: only the Tauri window and external engine are synthetic.
@@ -6281,15 +6365,18 @@ mod tests {
                 let base = PathBuf::from("/tmp")
                     .join(temp_root("container-root-workflow").file_name().unwrap());
                 std::fs::create_dir_all(&base).unwrap();
+                openbot_desktop_lib::settings_root::SettingsRoot::select_native(&base).unwrap();
                 let base = base.canonicalize().unwrap();
                 let runtime = base.join("runtime");
                 std::fs::create_dir_all(&runtime).unwrap();
+                openbot_desktop_lib::settings_root::SettingsRoot::select_native(&runtime).unwrap();
                 let previous_runtime = std::env::var_os("XDG_RUNTIME_DIR");
                 std::env::set_var("XDG_RUNTIME_DIR", &runtime);
                 let a = base.join("a");
                 let b = base.join("b");
                 write_installed_deployment(&a);
                 std::fs::create_dir_all(&b).unwrap();
+                openbot_desktop_lib::settings_root::SettingsRoot::select_native(&b).unwrap();
                 let path = SerializedPath::set_only_with("docker", "shutdown");
                 // Both engine names stay inside this subprocess's fixture PATH.
                 let source = path.bin().join("container-engine.rs");
@@ -6548,8 +6635,9 @@ fn main() {
                     "CONTAINER_CLEANUP={}",
                     serde_json::json!({"base":self.base,"bin":self.path.bin(),"commands":self.commands(),"affinity":std::fs::read_to_string(self.base.join("affinity.log")).unwrap_or_default(),"engineBinarySha256":format!("{:x}",Sha256::digest(std::fs::read(self.path.bin().join("docker")).unwrap())),"persistentFixtureProcesses":0})
                 );
-                std::fs::remove_dir_all(&self.base).expect("independent private fixture cleanup");
-                std::fs::remove_dir_all(self.path.bin())
+                crate::test_support::remove_settings_root(&self.base)
+                    .expect("independent private fixture cleanup");
+                crate::test_support::remove_settings_root(self.path.bin())
                     .expect("independent engine fixture cleanup");
                 assert!(!self.base.exists());
                 assert!(!self.path.bin().exists());
@@ -7263,7 +7351,8 @@ fn main() {
         impl Drop for Cleanup {
             fn drop(&mut self) {
                 for path in &self.0 {
-                    std::fs::remove_dir_all(path).expect("remove owned IPC fixture");
+                    crate::test_support::remove_settings_root(path)
+                        .expect("remove owned IPC fixture");
                 }
             }
         }
@@ -7633,8 +7722,8 @@ fn main() {
             !root.join("node_modules").exists(),
             "dependency install must not run after dead service"
         );
-        let _ = std::fs::remove_dir_all(root);
-        let _ = std::fs::remove_dir_all(record.parent().expect("record parent"));
+        let _ = crate::test_support::remove_settings_root(root);
+        let _ = crate::test_support::remove_settings_root(record.parent().expect("record parent"));
     }
 
     #[test]
@@ -7706,8 +7795,8 @@ fn main() {
             commands.contains("\tcompose logs --tail 3 agent-langgraph\n"),
             "selected dead LangGraph service should get reported: {commands}"
         );
-        let _ = std::fs::remove_dir_all(root);
-        let _ = std::fs::remove_dir_all(record.parent().expect("record parent"));
+        let _ = crate::test_support::remove_settings_root(root);
+        let _ = crate::test_support::remove_settings_root(record.parent().expect("record parent"));
     }
 
     #[test]
@@ -7752,7 +7841,7 @@ fn main() {
             body.pointer("/messages/0/content").and_then(|v| v.as_str()),
             Some("What is 17 times 23?")
         );
-        let _ = std::fs::remove_dir_all(root);
+        let _ = crate::test_support::remove_settings_root(root);
     }
 
     #[test]
@@ -7795,7 +7884,7 @@ fn main() {
             "{:?}",
             request.headers
         );
-        let _ = std::fs::remove_dir_all(root);
+        let _ = crate::test_support::remove_settings_root(root);
     }
 
     #[test]
@@ -7841,7 +7930,7 @@ fn main() {
             "{detail}"
         );
         let _ = server.request();
-        let _ = std::fs::remove_dir_all(root);
+        let _ = crate::test_support::remove_settings_root(root);
     }
 
     /// Exercise the generated command and the settings writer/reader, with real loopback HTTP
@@ -7872,6 +7961,7 @@ fn main() {
         ] {
             let root = temp_root(&format!("ask-provenance-{case}"));
             std::fs::create_dir_all(&root).unwrap();
+            openbot_desktop_lib::settings_root::SettingsRoot::select_native(&root).unwrap();
             let record = root.join("commands.log");
             std::fs::write(&record, "").unwrap();
             std::env::set_var("OPENBOT_TEST_ENGINE_RECORD", &record);
@@ -8028,7 +8118,7 @@ fn main() {
                     .headers
                     .iter()
                     .any(|header| header == "x-openbot-agent-token: synthetic-ask-token");
-            std::fs::remove_dir_all(&root).unwrap();
+            crate::test_support::remove_settings_root(&root).unwrap();
             println!(
                 "F5499_ASK_IPC={}",
                 serde_json::json!({
@@ -8041,7 +8131,7 @@ fn main() {
                 failures.push(case);
             }
         }
-        std::fs::remove_dir_all(path.bin()).unwrap();
+        crate::test_support::remove_settings_root(path.bin()).unwrap();
         assert!(
             failures.is_empty(),
             "incorrect endpoint diagnostics: {failures:?}"
@@ -8066,6 +8156,7 @@ fn main() {
         );
         let root = temp_root("openbot-managed-empty-answer");
         std::fs::create_dir_all(&root).unwrap();
+        openbot_desktop_lib::settings_root::SettingsRoot::select_native(&root).unwrap();
 
         let problem = tauri::async_runtime::block_on(ask_the_bot_with_settings(
             root.clone(),
@@ -8105,8 +8196,8 @@ fn main() {
                 .any(|line| line.ends_with("\tcompose logs --tail 40 agent-harness")),
             "{commands}"
         );
-        let _ = std::fs::remove_dir_all(root);
-        let _ = std::fs::remove_dir_all(record.parent().expect("record parent"));
+        let _ = crate::test_support::remove_settings_root(root);
+        let _ = crate::test_support::remove_settings_root(record.parent().expect("record parent"));
     }
 
     #[test]
@@ -8127,6 +8218,7 @@ fn main() {
         );
         let root = temp_root("openbot-picked-empty-answer");
         std::fs::create_dir_all(&root).unwrap();
+        openbot_desktop_lib::settings_root::SettingsRoot::select_native(&root).unwrap();
 
         let problem = tauri::async_runtime::block_on(ask_the_bot_with_settings(
             root.clone(),
@@ -8172,13 +8264,14 @@ fn main() {
                 .any(|line| line.ends_with("\tcompose logs --tail 40 agent-langgraph")),
             "{commands}"
         );
-        let _ = std::fs::remove_dir_all(root);
-        let _ = std::fs::remove_dir_all(record.parent().expect("record parent"));
+        let _ = crate::test_support::remove_settings_root(root);
+        let _ = crate::test_support::remove_settings_root(record.parent().expect("record parent"));
     }
 
     fn write_installed_deployment(root: &Path) {
         const DEPLOYMENT_VERSION: &str = "v0.0.8";
         std::fs::create_dir_all(root.join("server")).unwrap();
+        settings_root::SettingsRoot::select_native(root).unwrap();
         std::fs::create_dir_all(root.join("app")).unwrap();
         std::fs::create_dir_all(root.join("worker")).unwrap();
         std::fs::create_dir_all(root.join("shared")).unwrap();
@@ -8364,8 +8457,8 @@ fn main() {
         }));
         assert_eq!(server_b.request().path, "/api/capabilities");
 
-        std::fs::remove_dir_all(root_a).unwrap();
-        std::fs::remove_dir_all(root_b).unwrap();
+        crate::test_support::remove_settings_root(root_a).unwrap();
+        crate::test_support::remove_settings_root(root_b).unwrap();
     }
 
     #[test]
@@ -8378,7 +8471,7 @@ fn main() {
             Err(Problem::with("ownership unavailable", "synthetic failure"))
         }));
         assert_eq!(server.request().path, "/api/capabilities");
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[cfg(unix)]
@@ -8396,6 +8489,7 @@ fn main() {
             let base = temp_root("initial-host-launch");
             let root = base.join("deployment");
             std::fs::create_dir_all(&root).unwrap();
+            openbot_desktop_lib::settings_root::SettingsRoot::select_native(&root).unwrap();
             for process in stack::HOST_PROCESSES {
                 if mode == "first-fails"
                     || ((mode == "second-fails" || mode == "cleanup-refuses")
@@ -8463,7 +8557,7 @@ fn main() {
             if self.base.is_file() {
                 std::fs::remove_file(&self.base).unwrap();
             } else {
-                std::fs::remove_dir_all(&self.base).unwrap();
+                crate::test_support::remove_settings_root(&self.base).unwrap();
             }
         }
     }
@@ -9160,7 +9254,7 @@ fn main() {
                 if mode == "cleanup-refuses" {
                     // A real filesystem failure prevents both the second spawn and verification
                     // of the first child's deployment. No cleanup failure is mocked away.
-                    std::fs::remove_dir_all(&fixture.base).unwrap();
+                    crate::test_support::remove_settings_root(&fixture.base).unwrap();
                     std::fs::write(&fixture.base, b"blocked fixture parent").unwrap();
                 }
             },
@@ -9444,6 +9538,7 @@ fn main() {
     fn failed_host_recording_retires_children_and_preserves_recording_failure() {
         let root = temp_root("failed-recording-lifecycle");
         std::fs::create_dir_all(&root).unwrap();
+        openbot_desktop_lib::settings_root::SettingsRoot::select_native(&root).unwrap();
         let worker = std::process::Command::new("/bin/sleep")
             .arg("60")
             .current_dir(&root)
@@ -9476,7 +9571,7 @@ fn main() {
             ))
             .unwrap()
         );
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[cfg(unix)]
@@ -9484,6 +9579,7 @@ fn main() {
     fn failed_host_recording_keeps_root_and_handles_when_forced_cleanup_fails() {
         let root = temp_root("failed-recording-stubborn-child");
         std::fs::create_dir_all(&root).unwrap();
+        openbot_desktop_lib::settings_root::SettingsRoot::select_native(&root).unwrap();
         let child = std::process::Command::new("/bin/sleep")
             .arg("60")
             .current_dir(&root)
@@ -9525,7 +9621,7 @@ fn main() {
             let _ = child.kill();
             let _ = child.wait();
         }
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[cfg(unix)]
@@ -9533,6 +9629,7 @@ fn main() {
     fn failed_host_recording_clears_root_and_handles_when_forced_cleanup_succeeds() {
         let root = temp_root("failed-recording-forced-cleanup");
         std::fs::create_dir_all(&root).unwrap();
+        openbot_desktop_lib::settings_root::SettingsRoot::select_native(&root).unwrap();
         let child = std::process::Command::new("/bin/sleep")
             .arg("60")
             .current_dir(&root)
@@ -9570,7 +9667,7 @@ fn main() {
         assert!(!detail.contains("forced cleanup"), "{detail}");
         assert!(shell.root.lock().unwrap().is_none());
         assert!(children.is_empty());
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[cfg(unix)]
@@ -9578,6 +9675,7 @@ fn main() {
     fn failed_readiness_retires_children_and_preserves_original_failure() {
         let root = temp_root("failed-readiness-lifecycle");
         std::fs::create_dir_all(&root).unwrap();
+        openbot_desktop_lib::settings_root::SettingsRoot::select_native(&root).unwrap();
         let mut failed = std::process::Command::new("/bin/sh")
             .args(["-c", "exit 71"])
             .spawn()
@@ -9614,7 +9712,7 @@ fn main() {
             ))
             .unwrap()
         );
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[cfg(unix)]
@@ -9623,6 +9721,7 @@ fn main() {
         use std::sync::{atomic::Ordering::SeqCst, Arc, Barrier};
         let root = temp_root("restart-stop-barrier");
         std::fs::create_dir_all(&root).unwrap();
+        openbot_desktop_lib::settings_root::SettingsRoot::select_native(&root).unwrap();
         let shell = Arc::new(Shell::default());
         *shell.root.lock().unwrap() = Some(root.clone());
         shell.generation.store(1, SeqCst);
@@ -9677,7 +9776,7 @@ fn main() {
             ))
             .unwrap()
         );
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -9735,8 +9834,13 @@ fn main() {
         let next = NEXT_TEMP_ROOT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut path = std::env::temp_dir();
         path.push(format!("{name}-{}-{next}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
-        path
+        let _ = crate::test_support::remove_settings_root(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        openbot_desktop_lib::settings_root::SettingsRoot::select_native(&path).unwrap();
+        settings_root::SettingsRoot::select_native(&path)
+            .unwrap()
+            .target()
+            .to_path_buf()
     }
 
     struct SerializedPath {
@@ -9766,6 +9870,7 @@ fn main() {
             let previous_record = std::env::var_os("OPENBOT_TEST_ENGINE_RECORD");
             let bin = temp_root("openbot-fake-engine-bin");
             std::fs::create_dir_all(&bin).unwrap();
+            openbot_desktop_lib::settings_root::SettingsRoot::select_native(&bin).unwrap();
             Self::write_binary_under(&bin, binary, scenario);
             Self::write_binary_under(&bin, "bun", "runtime");
             let mut path = std::ffi::OsString::from(bin.clone());
@@ -10026,7 +10131,7 @@ fn main() {
                 let _ = self.app_child.kill();
             }
             let _ = self.app_child.wait();
-            let _ = std::fs::remove_dir_all(&self.base);
+            let _ = crate::test_support::remove_settings_root(&self.base);
         }
     }
 
@@ -10041,13 +10146,14 @@ fn main() {
         let path = SerializedPath::set_only_with("docker", "shutdown");
         let root = temp_root("openbot-restricted-path-credential-store");
         std::fs::create_dir_all(&root).unwrap();
+        openbot_desktop_lib::settings_root::SettingsRoot::select_native(&root).unwrap();
         let saved = openbot_desktop_lib::vault::remember(
             &root,
             "OPENAI_API_KEY",
             "synthetic-path-regression-key",
         );
-        std::fs::remove_dir_all(&root).expect("remove owned credential fixture");
-        std::fs::remove_dir_all(path.bin()).expect("remove owned engine fixture");
+        crate::test_support::remove_settings_root(&root).expect("remove owned credential fixture");
+        crate::test_support::remove_settings_root(path.bin()).expect("remove owned engine fixture");
         saved.expect("restricted engine PATH must retain Windows protected-storage support");
     }
 

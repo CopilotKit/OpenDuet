@@ -109,8 +109,8 @@ mod stop_ipc {
 
     impl Drop for Fixture {
         fn drop(&mut self) {
-            std::fs::remove_dir_all(&self.root).expect("remove owned Stop fixture");
-            std::fs::remove_dir_all(self.path.bin()).expect("remove owned fake engine");
+            crate::test_support::remove_settings_root(&self.root).expect("remove owned Stop fixture");
+            crate::test_support::remove_settings_root(self.path.bin()).expect("remove owned fake engine");
         }
     }
 
@@ -350,7 +350,7 @@ mod stop_ipc {
             already_configured(
                 fixture.app.handle().clone(),
                 fixture.root.to_string_lossy().into_owned(),
-            )
+            ).unwrap()
         };
         assert!(configured().launch.is_some());
         let setup = "tauri://localhost/menu-stop-success";
@@ -374,7 +374,7 @@ mod stop_ipc {
         let resumed = already_configured(
             reopened.handle().clone(),
             fixture.root.to_string_lossy().into_owned(),
-        );
+        ).unwrap();
         assert!(resumed.launch.is_some());
         assert!(
             resumed.auto_start,

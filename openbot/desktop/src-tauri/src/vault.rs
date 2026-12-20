@@ -145,15 +145,12 @@ fn already_given_with_reader(
     policy: ReadPolicy,
     mut read: impl FnMut(&Path, &str) -> Result<Option<String>, Problem>,
 ) -> Result<BTreeMap<String, String>, Problem> {
-    let mut found = match policy {
-        ReadPolicy::FileOnly => crate::env::already_set(env_file, keys),
-        ReadPolicy::NoUi => crate::env::read_already_set(env_file, keys).map_err(|error| {
-            Problem::with(
-                "OpenBot could not read its settings.",
-                format!("{}: {error}", env_file.display()),
-            )
-        })?,
-    };
+    let mut found = crate::env::read_already_set(env_file, keys).map_err(|error| {
+        Problem::with(
+            "OpenBot could not read its settings.",
+            format!("{}: {error}", env_file.display()),
+        )
+    })?;
     if policy == ReadPolicy::FileOnly {
         return Ok(found);
     }
@@ -171,7 +168,10 @@ fn already_given_with_reader(
 }
 
 /// Passive startup hydration. It never asks protected storage for a raw secret.
-pub fn already_given_file_only(env_file: &Path, keys: &[&str]) -> BTreeMap<String, String> {
+pub fn already_given_file_only(
+    env_file: &Path,
+    keys: &[&str],
+) -> std::io::Result<BTreeMap<String, String>> {
     crate::env::already_set(env_file, keys)
 }
 
@@ -583,7 +583,7 @@ mod dpapi_tests {
         let detail = problem.detail.as_deref().unwrap_or_default();
         assert!(detail.contains(&corrupt.display().to_string()), "{detail}");
         assert!(!detail.contains("\\xff"), "{detail}");
-        let _ = std::fs::remove_dir_all(root);
+        let _ = crate::test_support::remove_settings_root(root);
     }
 
     #[test]
@@ -609,7 +609,7 @@ mod dpapi_tests {
         );
         assert!(result.is_err());
         assert!(cache.lock().unwrap().is_empty());
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[cfg(unix)]
@@ -839,7 +839,7 @@ fn owner_only(_path: &Path) -> Result<(), Problem> {
 #[cfg(all(test, not(target_os = "windows")))]
 mod file_store_tests {
     use super::{recall_secret_file, remove_secret_file, vault_dir, write_secret_file_with};
-    use crate::test_support::temp_root;
+    use crate::test_support::temp_settings_root as temp_root;
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
@@ -865,7 +865,7 @@ mod file_store_tests {
         let remove = super::forget(&selected, key);
         let remaining = std::fs::read_to_string(&original);
         let mode = std::fs::metadata(&other_dir).unwrap().permissions().mode() & 0o777;
-        std::fs::remove_dir_all(&root).unwrap();
+        crate::test_support::remove_settings_root(&root).unwrap();
 
         for result in [read.map(|_| ()), write, remove] {
             let problem = result.expect_err("a redirected credential directory must be refused");
@@ -885,7 +885,7 @@ mod file_store_tests {
         std::fs::write(&dir, "public-sentinel").unwrap();
         let result = vault_dir(&root);
         let remaining = std::fs::read_to_string(&dir).unwrap();
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
         assert!(result.is_err());
         assert_eq!(remaining, "public-sentinel");
     }
@@ -901,7 +901,7 @@ mod file_store_tests {
             std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
             0o700
         );
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -920,7 +920,7 @@ mod file_store_tests {
             super::recall(&root, "OPENAI_API_KEY").unwrap().as_deref(),
             Some("synthetic-secret")
         );
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -942,7 +942,7 @@ mod file_store_tests {
         let detail = problem.detail.unwrap();
         assert!(detail.contains(path.to_string_lossy().as_ref()), "{detail}");
         assert!(!detail.contains("new-secret-value"), "{detail}");
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[cfg(unix)]
@@ -967,8 +967,8 @@ mod file_store_tests {
         let detail = problem.detail.unwrap();
         assert!(detail.contains(path.to_string_lossy().as_ref()), "{detail}");
         assert!(!detail.contains("new-secret-value"), "{detail}");
-        std::fs::remove_dir_all(root).unwrap();
-        std::fs::remove_dir_all(outside).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
+        crate::test_support::remove_settings_root(outside).unwrap();
     }
 
     #[test]
@@ -987,7 +987,7 @@ mod file_store_tests {
         let detail = problem.detail.unwrap();
         assert!(detail.contains(path.to_string_lossy().as_ref()), "{detail}");
         assert!(detail.contains("regular file"), "{detail}");
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -1001,7 +1001,7 @@ mod file_store_tests {
         let detail = problem.detail.unwrap();
         assert!(detail.contains(path.to_string_lossy().as_ref()), "{detail}");
         remove_secret_file(&path.join("missing")).unwrap();
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -1017,7 +1017,7 @@ mod file_store_tests {
         let problem = recall_secret_file(&root.join(".secrets"))
             .expect_err("directories must be ordinary file errors");
         assert!(!problem.said.contains("macOS"), "{problem:?}");
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -1059,15 +1059,15 @@ mod file_store_tests {
             Some("default-poison")
         );
 
-        std::fs::remove_dir_all(default).unwrap();
-        std::fs::remove_dir_all(selected).unwrap();
+        crate::test_support::remove_settings_root(default).unwrap();
+        crate::test_support::remove_settings_root(selected).unwrap();
     }
 }
 
 #[cfg(test)]
 mod cache_tests {
     use crate::problem::Problem;
-    use crate::test_support::temp_root;
+    use crate::test_support::temp_settings_root as temp_root;
     use std::collections::BTreeMap;
 
     #[test]
@@ -1105,7 +1105,7 @@ mod cache_tests {
             super::recall_no_ui_cached(&root, name, &cache, |_, _| Ok(None)),
             Ok(None)
         );
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -1158,8 +1158,8 @@ mod cache_tests {
                 (root_b.clone(), "OPENAI_API_KEY".to_string()),
             ]
         );
-        std::fs::remove_dir_all(root_a).unwrap();
-        std::fs::remove_dir_all(root_b).unwrap();
+        crate::test_support::remove_settings_root(root_a).unwrap();
+        crate::test_support::remove_settings_root(root_b).unwrap();
     }
 
     #[test]
@@ -1227,8 +1227,8 @@ mod cache_tests {
             .as_deref(),
             Some("root-a-store")
         );
-        std::fs::remove_dir_all(root_a).unwrap();
-        std::fs::remove_dir_all(root_b).unwrap();
+        crate::test_support::remove_settings_root(root_a).unwrap();
+        crate::test_support::remove_settings_root(root_b).unwrap();
     }
 
     #[test]
@@ -1261,7 +1261,7 @@ mod cache_tests {
         .unwrap_err();
         assert_eq!(error.said, "synthetic no-UI refusal");
         assert!(cache.lock().unwrap().is_empty());
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -1291,7 +1291,7 @@ mod cache_tests {
                 .as_deref(),
                 Some("authoritative")
             );
-            std::fs::remove_dir_all(root).unwrap();
+            crate::test_support::remove_settings_root(root).unwrap();
         }
     }
 
@@ -1315,7 +1315,7 @@ mod cache_tests {
 
         assert_eq!(problem, denied);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), legacy);
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -1349,7 +1349,7 @@ mod cache_tests {
             missing["KEY_ENCRYPTION_KEY"],
             "synthetic-existing-valid-key"
         );
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -1364,18 +1364,19 @@ mod cache_tests {
         .unwrap();
 
         let found =
-            super::already_given_file_only(&path, &["OPENAI_API_KEY", "INTELLIGENCE_API_URL"]);
+            super::already_given_file_only(&path, &["OPENAI_API_KEY", "INTELLIGENCE_API_URL"])
+                .unwrap();
 
         assert_eq!(found.get("OPENAI_API_KEY"), Some(&"file-key".to_string()));
         assert_eq!(
             found.get("INTELLIGENCE_API_URL"),
             Some(&"https://api.example".to_string())
         );
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::test_support::remove_settings_root(dir);
     }
 
     #[test]
-    fn file_only_hydration_keeps_unreadable_env_unknown_but_no_ui_reports_it() {
+    fn file_only_and_no_ui_hydration_both_report_unreadable_settings() {
         let dir = temp_root("vault-strict-read");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(".env");
@@ -1387,8 +1388,10 @@ mod cache_tests {
             &["INTELLIGENCE_API_URL"],
             super::ReadPolicy::FileOnly,
         )
-        .unwrap();
-        assert!(file_only.is_empty());
+        .expect_err(
+            "passive reads must not silently turn invalid settings into empty configuration",
+        );
+        assert_eq!(file_only.said, "OpenBot could not read its settings.");
 
         let no_ui = super::already_given_with_policy(
             &dir,
@@ -1405,7 +1408,7 @@ mod cache_tests {
                 .is_some_and(|detail| detail.contains(path.to_string_lossy().as_ref())),
             "{no_ui:?}"
         );
-        std::fs::remove_dir_all(dir).ok();
+        crate::test_support::remove_settings_root(dir).ok();
     }
 
     #[test]
@@ -1437,14 +1440,14 @@ mod cache_tests {
             .as_deref(),
             Some("retried")
         );
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::temp_root;
+    use crate::test_support::temp_settings_root as temp_root;
 
     /// The list is the security boundary, so it is asserted rather than trusted to a reading.
     #[test]
@@ -1587,7 +1590,7 @@ SOMETHING_ELSE=kept\n",
         assert!(written.contains("SERVER_PORT=3001"), "{written}");
         // A line nobody here owns is still nobody's to remove.
         assert!(written.contains("SOMETHING_ELSE=kept"), "{written}");
-        std::fs::remove_dir_all(&dir).ok();
+        crate::test_support::remove_settings_root(&dir).ok();
     }
 
     #[test]
@@ -1631,7 +1634,7 @@ SOMETHING_ELSE=kept\n",
         .unwrap_err();
 
         let written = std::fs::read_to_string(&path).unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = crate::test_support::remove_settings_root(&dir);
 
         assert_eq!(error.said, "refused AGENT_TOOL_TOKEN");
         assert_eq!(attempted, ["AGENT_TOOL_TOKEN"]);
@@ -1678,7 +1681,7 @@ SOMETHING_ELSE=kept\n",
         .unwrap();
 
         let written = std::fs::read_to_string(&path).unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = crate::test_support::remove_settings_root(&dir);
 
         assert_eq!(forgotten, ["OPENAI_API_KEY"]);
         assert!(!written.contains("OPENAI_API_KEY"), "{written}");
@@ -1702,7 +1705,7 @@ SOMETHING_ELSE=kept\n",
             None,
             "forget left the credential behind"
         );
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     /**
@@ -1730,6 +1733,6 @@ SOMETHING_ELSE=kept\n",
             assert_eq!(read, value);
         }
         forget(&root, name).unwrap();
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 }

@@ -300,7 +300,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use crate::test_support::temp_root;
+    use crate::test_support::temp_settings_root as temp_root;
 
     /// Both plans name a Bot that exists and can actually use them.
     #[test]
@@ -520,7 +520,7 @@ mod tests {
             panic!("crewai should install a harness image");
         };
         assert_eq!(image, "ghcr.io/copilotkit/openbot-agent-crewai@sha256:abc");
-        let _ = std::fs::remove_dir_all(&root);
+        let _ = crate::test_support::remove_settings_root(&root);
     }
 
     /// Bringing your own address registers that remote AG-UI endpoint, and installs nothing.
@@ -634,7 +634,7 @@ mod tests {
             "{written}"
         );
         assert!(!written.contains("OPENAI_API_KEY=injected"), "{written}");
-        let _ = std::fs::remove_dir_all(root);
+        let _ = crate::test_support::remove_settings_root(root);
     }
 
     /// A real row resolves to the image the release publishes and the port that image listens on.
@@ -658,7 +658,7 @@ mod tests {
         assert_eq!(port, 4202);
         assert!(!mastra);
         assert!(remote_agent_id.is_empty());
-        let _ = std::fs::remove_dir_all(&root);
+        let _ = crate::test_support::remove_settings_root(&root);
     }
 
     /// Mastra is dialled as Mastra and names the agent our image serves, because that endpoint is a
@@ -679,7 +679,7 @@ mod tests {
         };
         assert!(mastra);
         assert_eq!(remote_agent_id, "openbot");
-        let _ = std::fs::remove_dir_all(&root);
+        let _ = crate::test_support::remove_settings_root(&root);
     }
 
     /// Health checks stay on their readiness path, but the Bot is registered at the harness's real
@@ -706,7 +706,7 @@ mod tests {
             };
             assert_eq!(picked_run_path, run_path);
         }
-        let _ = std::fs::remove_dir_all(&root);
+        let _ = crate::test_support::remove_settings_root(&root);
     }
 
     /// An image this release does not publish is named as that, rather than left to the engine.
@@ -729,7 +729,7 @@ mod tests {
         assert!(refused.contains("agent-crewai"), "{refused}");
         assert!(refused.contains("v1.2.3"), "{refused}");
         assert!(!refused.contains("denied"), "{refused}");
-        let _ = std::fs::remove_dir_all(&root);
+        let _ = crate::test_support::remove_settings_root(&root);
     }
 
     /**
@@ -770,7 +770,7 @@ mod tests {
                 row.id
             );
         }
-        let _ = std::fs::remove_dir_all(&root);
+        let _ = crate::test_support::remove_settings_root(&root);
     }
 
     /// A named mark has to be a file that is actually there. The failure this catches is silent at

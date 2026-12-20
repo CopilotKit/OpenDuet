@@ -1,0 +1,37 @@
+name: Desktop settings
+
+on:
+  pull_request:
+    paths:
+      - "openbot/desktop/**"
+      - ".github/workflows/desktop-settings.yml"
+  push:
+    branches: [main]
+    paths:
+      - "openbot/desktop/**"
+      - ".github/workflows/desktop-settings.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  settings:
+    name: settings (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    defaults:
+      run:
+        working-directory: openbot/desktop/src-tauri
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.0 --profile minimal
+      - run: cargo +1.100.0 test --locked --lib settings_root::tests
+      - run: "cargo +1.100.0 test --locked --lib env::"
+      - run: cargo +1.100.0 test --locked --bin openbot-desktop renderer_root_is_not_a_native_settings_selection
+      - run: cargo +1.100.0 check --locked --bins
