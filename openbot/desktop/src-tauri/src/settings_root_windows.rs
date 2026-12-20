@@ -180,7 +180,9 @@ pub(super) fn publish(file: &File, dir: &Dir) -> io::Result<()> {
     // source handle avoids reopening a substitutable staging pathname.
     unsafe {
         let info = buffer.as_mut_ptr().cast::<FILE_RENAME_INFORMATION>();
-        (*info).Anonymous.ReplaceIfExists = true;
+        // The comparison snapshots keep the old settings inode open. NTFS POSIX replacement
+        // preserves those readers while atomically publishing the new object at the same name.
+        (*info).Anonymous.Flags = FILE_RENAME_REPLACE_IF_EXISTS | FILE_RENAME_POSIX_SEMANTICS;
         (*info).RootDirectory = dir.as_raw_handle();
         (*info).FileNameLength = (name.len() * 2) as u32;
         std::ptr::copy_nonoverlapping(
@@ -193,8 +195,14 @@ pub(super) fn publish(file: &File, dir: &Dir) -> io::Result<()> {
             &mut status,
             info.cast(),
             size as u32,
-            FileRenameInformation,
+            FileRenameInformationEx,
         ))
+        .map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!("Publishing private settings failed: {error}"),
+            )
+        })
     }
 }
 

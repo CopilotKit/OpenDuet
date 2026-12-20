@@ -543,6 +543,8 @@ mod tests {
         assert_windows_private_acl(&file);
         drop(file);
         junction::delete(&alias).unwrap();
+        // The junction crate removes the reparse point, leaving its empty directory behind.
+        std::fs::remove_dir(&alias).unwrap();
         junction::create(&other, &alias).unwrap();
         assert!(require(&target).is_err());
         assert!(root.update(|_| Ok(b"wrong".to_vec())).is_err());
@@ -563,6 +565,7 @@ mod tests {
             "SYNTHETIC=outside\n"
         );
         junction::delete(alias).unwrap();
+        std::fs::remove_dir(target.with_extension("junction")).unwrap();
         drop(root);
         crate::test_support::remove_settings_root(target).unwrap();
         crate::test_support::remove_settings_root(other).unwrap();
