@@ -1,4 +1,11 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  test,
+} from "bun:test";
 import { eq, sql } from "drizzle-orm";
 import postgres from "postgres";
 import { sweepAuditTrail } from "../src/audit-retention";
@@ -18,8 +25,54 @@ import { TEST_POOL, testDatabaseUrl } from "./support/database";
  * server sweeps, the batching, and the interval arithmetic.
  */
 
-const databaseUrl = testDatabaseUrl();
+// A retention sweep deliberately deletes every expired row, not just this file's marker.
+// Other suites' fixed timestamps eventually age into its window. Give this suite its own copy
+// of the migrated table and its real triggers so exact deletion counts stay meaningful and a
+// sweep cannot delete another suite's fixtures.
+const schema = `retention_${crypto.randomUUID().replaceAll("-", "")}`;
+const sharedUrl = testDatabaseUrl();
+const scopedUrl = new URL(sharedUrl);
+scopedUrl.searchParams.set("search_path", `${schema},public`);
+const databaseUrl = scopedUrl.href;
 const database = createDatabase(databaseUrl, TEST_POOL);
+
+beforeAll(async () => {
+  const admin = postgres(sharedUrl, { max: 1 });
+  try {
+    await admin`create schema ${admin(schema)}`;
+    await admin`create table ${admin(schema)}.audit_events (like public.audit_events including all)`;
+    const triggers = await admin`
+      select pg_get_triggerdef(oid, true) as definition from pg_trigger
+      where tgrelid = 'public.audit_events'::regclass and not tgisinternal
+    `;
+    expect(triggers.length).toBeGreaterThan(0);
+    for (const { definition } of triggers) {
+      const scoped = String(definition).replace(
+        / ON (?:public\.)?audit_events /,
+        ` ON "${schema}".audit_events `,
+      );
+      if (scoped === definition)
+        throw new Error(`Cannot scope audit trigger: ${definition}`);
+      await admin.unsafe(scoped);
+    }
+    const [{ selected }] = await database.execute(
+      sql`select current_schema() as selected`,
+    );
+    expect(selected).toBe(schema);
+  } finally {
+    await admin.end({ timeout: 5 });
+  }
+});
+
+afterAll(async () => {
+  await database.$client.close();
+  const admin = postgres(sharedUrl, { max: 1, onnotice: () => {} });
+  try {
+    await admin`drop schema if exists ${admin(schema)} cascade`;
+  } finally {
+    await admin.end({ timeout: 5 });
+  }
+});
 
 /** The id column is a uuid, so the rows are found by their target rather than by a marker in the id. */
 const MARKER = "retention-test";
