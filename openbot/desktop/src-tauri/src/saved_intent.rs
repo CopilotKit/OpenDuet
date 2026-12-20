@@ -242,7 +242,7 @@ fn persist_configuration_with(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::temp_root;
+    use crate::test_support::temp_settings_root as temp_root;
 
     fn fixture(label: &str) -> (std::path::PathBuf, BTreeMap<String, String>, String) {
         let root = temp_root(label);

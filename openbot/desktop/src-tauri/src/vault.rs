@@ -145,15 +145,12 @@ fn already_given_with_reader(
     policy: ReadPolicy,
     mut read: impl FnMut(&Path, &str) -> Result<Option<String>, Problem>,
 ) -> Result<BTreeMap<String, String>, Problem> {
-    let mut found = match policy {
-        ReadPolicy::FileOnly => crate::env::already_set(env_file, keys),
-        ReadPolicy::NoUi => crate::env::read_already_set(env_file, keys).map_err(|error| {
-            Problem::with(
-                "OpenBot could not read its settings.",
-                format!("{}: {error}", env_file.display()),
-            )
-        })?,
-    };
+    let mut found = crate::env::read_already_set(env_file, keys).map_err(|error| {
+        Problem::with(
+            "OpenBot could not read its settings.",
+            format!("{}: {error}", env_file.display()),
+        )
+    })?;
     if policy == ReadPolicy::FileOnly {
         return Ok(found);
     }
@@ -171,7 +168,10 @@ fn already_given_with_reader(
 }
 
 /// Passive startup hydration. It never asks protected storage for a raw secret.
-pub fn already_given_file_only(env_file: &Path, keys: &[&str]) -> BTreeMap<String, String> {
+pub fn already_given_file_only(
+    env_file: &Path,
+    keys: &[&str],
+) -> std::io::Result<BTreeMap<String, String>> {
     crate::env::already_set(env_file, keys)
 }
 
@@ -839,7 +839,7 @@ fn owner_only(_path: &Path) -> Result<(), Problem> {
 #[cfg(all(test, not(target_os = "windows")))]
 mod file_store_tests {
     use super::{recall_secret_file, remove_secret_file, vault_dir, write_secret_file_with};
-    use crate::test_support::temp_root;
+    use crate::test_support::temp_settings_root as temp_root;
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
@@ -1067,7 +1067,7 @@ mod file_store_tests {
 #[cfg(test)]
 mod cache_tests {
     use crate::problem::Problem;
-    use crate::test_support::temp_root;
+    use crate::test_support::temp_settings_root as temp_root;
     use std::collections::BTreeMap;
 
     #[test]
@@ -1364,7 +1364,8 @@ mod cache_tests {
         .unwrap();
 
         let found =
-            super::already_given_file_only(&path, &["OPENAI_API_KEY", "INTELLIGENCE_API_URL"]);
+            super::already_given_file_only(&path, &["OPENAI_API_KEY", "INTELLIGENCE_API_URL"])
+                .unwrap();
 
         assert_eq!(found.get("OPENAI_API_KEY"), Some(&"file-key".to_string()));
         assert_eq!(
@@ -1375,7 +1376,7 @@ mod cache_tests {
     }
 
     #[test]
-    fn file_only_hydration_keeps_unreadable_env_unknown_but_no_ui_reports_it() {
+    fn file_only_and_no_ui_hydration_both_report_unreadable_settings() {
         let dir = temp_root("vault-strict-read");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(".env");
@@ -1387,8 +1388,10 @@ mod cache_tests {
             &["INTELLIGENCE_API_URL"],
             super::ReadPolicy::FileOnly,
         )
-        .unwrap();
-        assert!(file_only.is_empty());
+        .expect_err(
+            "passive reads must not silently turn invalid settings into empty configuration",
+        );
+        assert_eq!(file_only.said, "OpenBot could not read its settings.");
 
         let no_ui = super::already_given_with_policy(
             &dir,
@@ -1444,7 +1447,7 @@ mod cache_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::temp_root;
+    use crate::test_support::temp_settings_root as temp_root;
 
     /// The list is the security boundary, so it is asserted rather than trusted to a reading.
     #[test]

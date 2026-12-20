@@ -300,7 +300,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use crate::test_support::temp_root;
+    use crate::test_support::temp_settings_root as temp_root;
 
     /// Both plans name a Bot that exists and can actually use them.
     #[test]

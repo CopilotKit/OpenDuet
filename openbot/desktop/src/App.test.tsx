@@ -296,6 +296,32 @@ test.each([
   },
 );
 
+test("choosing an installation folder asks native consent before loading its settings", async () => {
+  const chosen = "/tmp/native-selected-installation";
+  setupRootConfiguration("/tmp/suggested-installation", async () =>
+    emptyConfiguration(),
+  );
+  const previous = invokeHandler;
+  invokeHandler = async (command, args) => {
+    if (command === "choose_settings_root") return chosen;
+    return previous(command, args);
+  };
+  const view = await renderApp();
+  await enterInstallation(view);
+  await userEvent.click(view.getByRole("button", { name: "Choose folder" }));
+  await waitFor(() =>
+    expect(invokeCalls).toContainEqual({
+      command: "already_configured",
+      args: { root: chosen },
+    }),
+  );
+  expect(invokeCalls).toContainEqual({
+    command: "choose_settings_root",
+    args: undefined,
+  });
+  expect(installationCalls()).toHaveLength(0);
+});
+
 test("installation completes before either sign-in is available", async () => {
   setupRootConfiguration("/tmp/install-before-signin", async () =>
     emptyConfiguration(),

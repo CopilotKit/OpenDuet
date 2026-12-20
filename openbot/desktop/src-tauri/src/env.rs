@@ -255,7 +255,7 @@ mod port_tests {
 
     #[test]
     fn saved_ports_survive_reopen_and_only_a_new_conflict_moves() {
-        let root = crate::test_support::temp_root("saved-local-ports");
+        let root = crate::test_support::temp_settings_root("saved-local-ports");
         std::fs::create_dir_all(&root).unwrap();
         let chosen = Ports::default()
             .available(&HashSet::new(), Some(4206))
@@ -309,7 +309,7 @@ mod port_tests {
 
     #[test]
     fn invalid_saved_ports_fail_instead_of_probing_an_unrelated_default() {
-        let root = crate::test_support::temp_root("invalid-local-ports");
+        let root = crate::test_support::temp_settings_root("invalid-local-ports");
         std::fs::create_dir_all(&root).unwrap();
         for value in ["0", "65536", "unknown"] {
             std::fs::write(root.join(".env"), format!("SERVER_PORT={value}\n")).unwrap();
@@ -987,7 +987,7 @@ fn checked_env_path(path: &Path) -> std::io::Result<&Path> {
 
 pub fn read_already_set(path: &Path, keys: &[&str]) -> std::io::Result<BTreeMap<String, String>> {
     let path = checked_env_path(path)?;
-    let text = match std::fs::read_to_string(path) {
+    let text = match crate::settings_root::read(path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
         Err(error) => return Err(error),
@@ -995,8 +995,8 @@ pub fn read_already_set(path: &Path, keys: &[&str]) -> std::io::Result<BTreeMap<
     Ok(already_set_in(&text, keys))
 }
 
-pub fn already_set(path: &Path, keys: &[&str]) -> BTreeMap<String, String> {
-    read_already_set(path, keys).unwrap_or_default()
+pub fn already_set(path: &Path, keys: &[&str]) -> std::io::Result<BTreeMap<String, String>> {
+    read_already_set(path, keys)
 }
 
 /**
@@ -1094,57 +1094,58 @@ pub fn write(
             "OpenBot setting names and values must not contain line breaks.",
         ));
     }
-    let existing = match std::fs::read_to_string(path) {
-        Ok(existing) => existing,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(error) => {
-            return Err(std::io::Error::new(
-                error.kind(),
-                format!("{}: {error}", path.display()),
-            ))
-        }
-    };
-    let carried = carried(&existing);
-    let mut out = String::new();
+    let root = crate::settings_root::require(
+        path.parent()
+            .ok_or_else(|| std::io::Error::other("missing configuration directory"))?,
+    )?;
+    root.update(|existing| {
+        let carried = carried(&existing);
+        let mut out = String::new();
 
-    for line in existing.lines() {
-        // The shell's own banner is not one of the lines it did not write. Keeping it and then
-        // writing another one added a banner and a blank line to the file on every start, so a
-        // deployment restarted fifty times had fifty of them above its settings.
-        if line.trim() == BANNER {
-            continue;
+        for line in existing.lines() {
+            // The shell's own banner is not one of the lines it did not write. Keeping it and then
+            // writing another one added a banner and a blank line to the file on every start, so a
+            // deployment restarted fifty times had fifty of them above its settings.
+            if line.trim() == BANNER {
+                continue;
+            }
+            let key = line.split('=').next().unwrap_or("").trim();
+            let ours = owned.contains_key(key) || purge.contains_key(key);
+            if key.is_empty() || line.trim_start().starts_with('#') || !ours {
+                out.push_str(line);
+                out.push('\n');
+            }
         }
-        let key = line.split('=').next().unwrap_or("").trim();
-        let ours = owned.contains_key(key) || purge.contains_key(key);
-        if key.is_empty() || line.trim_start().starts_with('#') || !ours {
-            out.push_str(line);
-            out.push('\n');
+
+        // The blank lines the removed banners left behind go with them, so the separator below is one
+        // blank line rather than one more on every start.
+        let kept = out.trim_end_matches('\n');
+        let mut out = if kept.is_empty() {
+            String::new()
+        } else {
+            format!("{kept}\n")
+        };
+        out.push_str(&format!("\n{BANNER}\n"));
+        for (key, value) in owned {
+            let value = carried.get(key).unwrap_or(value);
+            out.push_str(&format!("{key}={value}\n"));
         }
-    }
 
-    // The blank lines the removed banners left behind go with them, so the separator below is one
-    // blank line rather than one more on every start.
-    let kept = out.trim_end_matches('\n');
-    let mut out = if kept.is_empty() {
-        String::new()
-    } else {
-        format!("{kept}\n")
-    };
-    out.push_str(&format!("\n{BANNER}\n"));
-    for (key, value) in owned {
-        let value = carried.get(key).unwrap_or(value);
-        out.push_str(&format!("{key}={value}\n"));
-    }
-
-    // Publish only after the replacement is private and durable. Tightening permissions after
-    // writing exposes new bytes through the old mode (and through any links to the old inode).
-    write_private_file(path, out.as_bytes())
+        // Publish only after the replacement is private and durable. Tightening permissions after
+        // writing exposes new bytes through the old mode (and through any links to the old inode).
+        Ok(out.into_bytes())
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::temp_root;
+    fn temp_root(label: &str) -> std::path::PathBuf {
+        let root = crate::test_support::temp_root(label);
+        std::fs::create_dir_all(&root).unwrap();
+        crate::settings_root::SettingsRoot::select_native(&root).unwrap();
+        std::fs::canonicalize(root).unwrap()
+    }
 
     fn intelligence() -> Intelligence {
         Intelligence {
@@ -1303,8 +1304,17 @@ HTTPS_PROXY=http://proxy:8080
         std::fs::hard_link(&path, &previous).unwrap();
         let owned = BTreeMap::from([("SYNTHETIC_TOKEN".into(), "new-private-value".into())]);
 
+        assert!(write(&path, &owned, &BTreeMap::new()).is_err());
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "PUBLIC_SETTING=previous\n"
+        );
+        std::fs::remove_file(&previous).unwrap();
+        let held = std::fs::File::open(&path).unwrap();
         let result = write(&path, &owned, &BTreeMap::new());
-        let previous_bytes = std::fs::read_to_string(&previous).unwrap();
+        let mut previous_bytes = String::new();
+        use std::io::Read;
+        (&held).read_to_string(&mut previous_bytes).unwrap();
         let current_bytes = std::fs::read_to_string(&path).unwrap();
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         std::fs::remove_dir_all(dir).unwrap();
@@ -1718,7 +1728,7 @@ HTTPS_PROXY=http://proxy:8080
         for path in [other.as_path(), climbing.as_path()] {
             let read = read_already_set(path, &["INTELLIGENCE_API_KEY"]).unwrap_err();
             assert_eq!(read.kind(), std::io::ErrorKind::InvalidInput);
-            assert!(already_set(path, &["INTELLIGENCE_API_KEY"]).is_empty());
+            assert!(already_set(path, &["INTELLIGENCE_API_KEY"]).is_err());
             let written = write(
                 path,
                 &BTreeMap::from([("APP_PORT".to_string(), "1".to_string())]),
@@ -1727,7 +1737,10 @@ HTTPS_PROXY=http://proxy:8080
             .unwrap_err();
             assert_eq!(written.kind(), std::io::ErrorKind::InvalidInput);
         }
-        assert_eq!(std::fs::read_to_string(&other).unwrap(), "INTELLIGENCE_API_KEY=kept\n");
+        assert_eq!(
+            std::fs::read_to_string(&other).unwrap(),
+            "INTELLIGENCE_API_KEY=kept\n"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1968,7 +1981,12 @@ HTTPS_PROXY=http://proxy:8080
 #[cfg(test)]
 mod model_tests {
     use super::*;
-    use crate::test_support::temp_root;
+    fn temp_root(label: &str) -> std::path::PathBuf {
+        let root = crate::test_support::temp_root(label);
+        std::fs::create_dir_all(&root).unwrap();
+        crate::settings_root::SettingsRoot::select_native(&root).unwrap();
+        std::fs::canonicalize(root).unwrap()
+    }
 
     fn intelligence() -> Intelligence {
         Intelligence {
@@ -2700,7 +2718,8 @@ mod model_tests {
                 "INTELLIGENCE_API_URL",
                 "SOMETHING_ELSE",
             ],
-        );
+        )
+        .unwrap();
         assert_eq!(
             found.get("INTELLIGENCE_API_KEY").map(String::as_str),
             Some("already-here")
@@ -2760,7 +2779,7 @@ mod model_tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(".env");
         std::fs::write(&path, "PRIVATE_THING=not-yours\nINTELLIGENCE_API_KEY=k\n").unwrap();
-        let found = already_set(&path, &["INTELLIGENCE_API_KEY"]);
+        let found = already_set(&path, &["INTELLIGENCE_API_KEY"]).unwrap();
         assert_eq!(found.len(), 1);
         assert!(!found.contains_key("PRIVATE_THING"));
         std::fs::remove_dir_all(&dir).ok();
@@ -2769,7 +2788,8 @@ mod model_tests {
     /// No file is not an error; it is a first run.
     #[test]
     fn a_missing_file_reads_back_nothing() {
-        let found = already_set(Path::new("/nowhere/at/all/.env"), &["INTELLIGENCE_API_KEY"]);
+        let root = temp_root("missing-authorized-env");
+        let found = already_set(&root.join(".env"), &["INTELLIGENCE_API_KEY"]).unwrap();
         assert!(found.is_empty());
     }
 }

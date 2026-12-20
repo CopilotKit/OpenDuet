@@ -350,7 +350,7 @@ mod stop_ipc {
             already_configured(
                 fixture.app.handle().clone(),
                 fixture.root.to_string_lossy().into_owned(),
-            )
+            ).unwrap()
         };
         assert!(configured().launch.is_some());
         let setup = "tauri://localhost/menu-stop-success";
@@ -374,7 +374,7 @@ mod stop_ipc {
         let resumed = already_configured(
             reopened.handle().clone(),
             fixture.root.to_string_lossy().into_owned(),
-        );
+        ).unwrap();
         assert!(resumed.launch.is_some());
         assert!(
             resumed.auto_start,

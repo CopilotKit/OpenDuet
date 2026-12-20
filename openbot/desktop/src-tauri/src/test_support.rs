@@ -10,6 +10,14 @@ pub(crate) fn temp_root(label: &str) -> PathBuf {
     path
 }
 
+/// An explicit native selection for tests that exercise desktop settings.
+pub(crate) fn temp_settings_root(label: &str) -> PathBuf {
+    let root = temp_root(label);
+    std::fs::create_dir_all(&root).unwrap();
+    let selected = crate::settings_root::SettingsRoot::select_native(&root).unwrap();
+    selected.target().to_path_buf()
+}
+
 #[test]
 fn temp_roots_with_the_same_label_do_not_collide() {
     assert_ne!(temp_root("same-label"), temp_root("same-label"));

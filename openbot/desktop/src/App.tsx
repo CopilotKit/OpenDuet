@@ -816,6 +816,33 @@ export function App() {
               onBlur={(event) => loadConfiguredRoot(event.target.value)}
               spellCheck={false}
             />
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                try {
+                  const chosen = await invoke<string | null>(
+                    "choose_settings_root",
+                  );
+                  if (!chosen) return;
+                  configuredRunRef.current += 1;
+                  setRoot(chosen);
+                  setModel(null);
+                  setPreparation(null);
+                  setSteps([]);
+                  clearRootScopedSavedState();
+                  loadConfiguredRoot(chosen);
+                } catch (error) {
+                  setFailure(asProblem(error));
+                }
+              }}
+            >
+              Choose folder
+            </button>
+            <p className="footnote">
+              Choose your installation folder each time you open OpenBot.
+              Existing settings stay in that folder.
+            </p>
           </div>
           <SetupProgress steps={steps} />
           {displayedFailure && <Failure problem={displayedFailure} />}

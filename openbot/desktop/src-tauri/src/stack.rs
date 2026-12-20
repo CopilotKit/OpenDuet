@@ -3011,7 +3011,7 @@ fn dirs_home() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::temp_root;
+    use crate::test_support::temp_settings_root as temp_root;
 
     #[test]
     fn startup_log_tail_retains_build_error_before_wrapper_without_loading_whole_log() {
@@ -6890,7 +6890,7 @@ fn main() {
                 .any(|(key, value)| key == "SYNTHETIC_SETTING"
                     && value == Some(std::ffi::OsStr::new("preserved"))));
             assert!(
-                !root.exists(),
+                std::fs::read_dir(&root).unwrap().next().is_none(),
                 "{engine:?} on {os} must not write a Mac Podman overlay"
             );
         }
@@ -7159,6 +7159,7 @@ fn main() {
     fn computer_stop_root(path: &PathFixture, label: &str, config: &str) -> (PathBuf, PathBuf) {
         let root = path.bin.join(label);
         std::fs::create_dir(&root).unwrap();
+        crate::settings_root::SettingsRoot::select_native(&root).unwrap();
         std::fs::write(root.join("docker-compose.yml"), "services: {}\n").unwrap();
         std::fs::write(root.join(".fixture-config"), config).unwrap();
         let record = path.bin.join(format!("{label}.log"));
