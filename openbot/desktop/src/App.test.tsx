@@ -322,6 +322,60 @@ test("choosing an installation folder asks native consent before loading its set
   expect(installationCalls()).toHaveLength(0);
 });
 
+test.each(["installation", "launch"])(
+  "native reselection restores a recorded %s without repeating installation",
+  async (record) => {
+    const root = `/tmp/reselected-${record}`;
+    let granted = false;
+    setupRootConfiguration(root, async () => {
+      if (!granted) throw { said: "Choose the installation folder again." };
+      return record === "launch"
+        ? {
+            ...savedOpenAiConfiguration(),
+            saved: {
+              ...savedOpenAiConfiguration().saved,
+              model: "open-ai-api-key",
+            },
+            launch: { harness: { id: "mastra" } },
+            autoStart: false,
+          }
+        : {
+            ...emptyConfiguration(),
+            installation: { harness: { id: "mastra" } },
+          };
+    });
+    const previous = invokeHandler;
+    invokeHandler = async (command, args) => {
+      if (command === "choose_settings_root") {
+        granted = true;
+        return root;
+      }
+      if (command === "show_openbot") return null;
+      return previous(command, args);
+    };
+    const view = await renderApp();
+    await enterInstallation(view);
+    await userEvent.click(view.getByRole("button", { name: "Choose folder" }));
+    if (record === "installation") {
+      expect(
+        await view.findByRole("heading", { name: "Connect your AI" }),
+      ).toBeTruthy();
+    } else {
+      await userEvent.click(
+        await view.findByRole("button", { name: "Start OpenBot" }),
+      );
+      expect(getStartStackPayload()).toMatchObject({
+        root,
+        harness: { id: "mastra" },
+        model: { provider: "openai", login: "api-key", saved: true },
+      });
+      expect(invokeCalls).toContainEqual({ command: "show_openbot" });
+      expect(view.queryByRole("button", { name: "Ask" })).toBeNull();
+    }
+    expect(installationCalls()).toHaveLength(0);
+  },
+);
+
 test("installation completes before either sign-in is available", async () => {
   setupRootConfiguration("/tmp/install-before-signin", async () =>
     emptyConfiguration(),

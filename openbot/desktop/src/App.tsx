@@ -358,17 +358,41 @@ export function App() {
         if (values.INTELLIGENCE_GATEWAY_WS_URL)
           setWsUrl(values.INTELLIGENCE_GATEWAY_WS_URL);
         setAlreadyHeld({ ...values, saved });
+        setFailure(null);
         setOrganizationAuthorityUrl(
           values.OPENBOT_ORGANIZATION_AUTH_URL ?? null,
         );
         return configured;
-      } catch {
+      } catch (error) {
         if (configuredRunRef.current === run) {
           setAlreadyHeld({});
+          setFailure(asProblem(error));
         }
       }
     },
     [clearRootScopedSavedState],
+  );
+
+  const restoreConfiguredInstallation = useCallback(
+    (found: string, configured: AlreadyConfigured | undefined) => {
+      const installed = configured?.launch ?? configured?.installation;
+      const resumedModel = configured
+        ? recordedModel({
+            ...configured.values,
+            saved: configured.saved,
+          })
+        : null;
+      if (installed) {
+        const key = installationKeyFor(found, installed.harness);
+        setHarness(installed.harness);
+        setModel(resumedModel);
+        setPreparation({ key, status: "complete" });
+        if (configured?.launch) savedLaunch.current = key;
+        setStep(resumedModel ? "connect" : "model");
+      }
+      return resumedModel;
+    },
+    [],
   );
 
   useEffect(() => {
@@ -418,21 +442,7 @@ export function App() {
          */
         const configured = await loadConfiguredRoot(found);
         if (!active) return;
-        const installed = configured?.launch ?? configured?.installation;
-        const resumedModel = configured
-          ? recordedModel({
-              ...configured.values,
-              saved: configured.saved,
-            })
-          : null;
-        if (installed) {
-          const key = installationKeyFor(found, installed.harness);
-          setHarness(installed.harness);
-          setModel(resumedModel);
-          setPreparation({ key, status: "complete" });
-          if (configured?.launch) savedLaunch.current = key;
-          setStep(resumedModel ? "connect" : "model");
-        }
+        const resumedModel = restoreConfiguredInstallation(found, configured);
         if (interrupted?.connection) {
           recoverFromStart(interrupted);
           return;
@@ -514,7 +524,7 @@ export function App() {
       active = false;
       stop.then((unlisten) => unlisten());
     };
-  }, [loadConfiguredRoot, recoverFromStart]);
+  }, [loadConfiguredRoot, recoverFromStart, restoreConfiguredInstallation]);
 
   async function install() {
     if (busy || !root.trim()) return;
@@ -831,7 +841,8 @@ export function App() {
                   setPreparation(null);
                   setSteps([]);
                   clearRootScopedSavedState();
-                  loadConfiguredRoot(chosen);
+                  const configured = await loadConfiguredRoot(chosen);
+                  restoreConfiguredInstallation(chosen, configured);
                 } catch (error) {
                   setFailure(asProblem(error));
                 }

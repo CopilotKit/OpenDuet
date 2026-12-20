@@ -463,7 +463,7 @@ mod tests {
                     SDDL_REVISION_1,
                     DACL_SECURITY_INFORMATION,
                     &mut text,
-                    std::ptr::null_mut()
+                    &mut length
                 ),
                 0
             );
