@@ -18,6 +18,13 @@ pub(crate) fn temp_settings_root(label: &str) -> PathBuf {
     selected.target().to_path_buf()
 }
 
+/// Release selected directory handles before deleting fixtures on Windows, where the retained
+/// capability deliberately prevents directory deletion and replacement during its lifetime.
+pub(crate) fn remove_settings_root(path: impl AsRef<std::path::Path>) -> std::io::Result<()> {
+    crate::settings_root::revoke_native_under(path.as_ref());
+    std::fs::remove_dir_all(path)
+}
+
 #[test]
 fn temp_roots_with_the_same_label_do_not_collide() {
     assert_ne!(temp_root("same-label"), temp_root("same-label"));

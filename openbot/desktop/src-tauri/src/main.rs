@@ -4012,7 +4012,8 @@ mod tests {
         let selected =
             openbot_desktop_lib::settings_root::SettingsRoot::select_native(&root).unwrap();
         assert!(super::trusted_settings_root(&selected.target().to_string_lossy()).is_ok());
-        std::fs::remove_dir_all(root).unwrap();
+        drop(selected);
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     use super::*;
@@ -4063,7 +4064,7 @@ mod tests {
                 assert_eq!(read.get("CPK_INTELLIGENCE_SKILLS_REVISION").map(String::as_str), Some("7"));
             }
         }
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -4497,7 +4498,7 @@ mod tests {
             already_configured(app.handle().clone(), root.to_string_lossy().into_owned()).unwrap(),
         )
         .unwrap();
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
         assert_eq!(configured["launch"]["harness"]["id"], "mastra");
         assert_eq!(configured["autoStart"], false);
     }
@@ -4531,7 +4532,7 @@ mod tests {
                 assert!(!configured.values.contains_key("CLAUDE_CODE_OAUTH_TOKEN"));
             }
         }
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -4547,7 +4548,7 @@ mod tests {
         let secrets = stack::Secrets::new();
         let up = stack::up(&address, &root, false, stack::BundledBots::none(), &secrets);
         let migrate = stack::migrate(&address, &root, &secrets);
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
         assert!(up.is_ok(), "{up:?}");
         assert!(migrate.is_ok(), "{migrate:?}");
     }
@@ -4569,7 +4570,7 @@ mod tests {
             std::fs::read_to_string(root.join("docker-compose.yml")).unwrap(),
             "services: {}\n"
         );
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -4606,8 +4607,8 @@ mod tests {
             std::fs::read_to_string(default.join("manifest.json")).unwrap(),
             "poisoned-default"
         );
-        let _ = std::fs::remove_dir_all(default);
-        let _ = std::fs::remove_dir_all(selected);
+        let _ = crate::test_support::remove_settings_root(default);
+        let _ = crate::test_support::remove_settings_root(selected);
     }
 
     #[test]
@@ -4626,7 +4627,7 @@ mod tests {
                 "this deployment"
             );
         }
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -4668,7 +4669,7 @@ mod tests {
             configured.values.get("INTELLIGENCE_API_URL"),
             Some(&"https://trim.example.test".to_string())
         );
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -4702,7 +4703,7 @@ mod tests {
         assert_eq!(configured.saved.model_api_keys.openai, Some(true));
         assert_eq!(configured.saved.model_sessions.openai, Some(true));
         assert_eq!(configured.saved.model_sessions.anthropic, None);
-        let _ = std::fs::remove_dir_all(root);
+        let _ = crate::test_support::remove_settings_root(root);
     }
 
     #[test]
@@ -4720,7 +4721,7 @@ mod tests {
 
         assert_eq!(configured.saved.model_sessions.anthropic, Some(true));
         assert!(!configured.values.contains_key("CLAUDE_CODE_OAUTH_TOKEN"));
-        let _ = std::fs::remove_dir_all(root);
+        let _ = crate::test_support::remove_settings_root(root);
     }
 
     #[test]
@@ -4799,7 +4800,7 @@ mod tests {
         .unwrap();
         let legacy = already_configured_for_root(root.to_string_lossy().into_owned()).unwrap();
         assert_eq!(legacy.saved.model_api_keys.anthropic, Some(true));
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -4878,7 +4879,7 @@ mod tests {
             ))
             .is_err());
         }
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -4913,7 +4914,7 @@ mod tests {
                 }
             );
         }
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -4973,8 +4974,8 @@ mod tests {
             Some("agent-b")
         );
 
-        std::fs::remove_dir_all(root_a).unwrap();
-        std::fs::remove_dir_all(root_b).unwrap();
+        crate::test_support::remove_settings_root(root_a).unwrap();
+        crate::test_support::remove_settings_root(root_b).unwrap();
     }
 
     #[test]
@@ -5006,7 +5007,7 @@ mod tests {
             "{problem:?}"
         );
         assert!(root.join(".env").is_dir());
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -5027,7 +5028,7 @@ mod tests {
             "{problem:?}"
         );
         assert!(root.join(".env").is_dir());
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -5076,7 +5077,7 @@ mod tests {
                     "{marker}: {original:?}"
                 );
             }
-            std::fs::remove_dir_all(root).unwrap();
+            crate::test_support::remove_settings_root(root).unwrap();
         }
     }
 
@@ -5115,7 +5116,7 @@ mod tests {
         })
         .is_ok());
         assert_eq!(secrets["KEY_ENCRYPTION_KEY"], original);
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -5174,7 +5175,7 @@ mod tests {
             || panic!("original key needs no reset")
         )
         .is_ok());
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -5315,7 +5316,7 @@ mod tests {
             }
         )
         .is_ok());
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -5398,7 +5399,7 @@ mod tests {
             shell.leftover_database.lock().unwrap().is_none(),
             "successful reset consumes the offer"
         );
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     /// Real engine boundary: all root metadata can disappear while a named volume survives.
@@ -5545,7 +5546,7 @@ mod tests {
             .args(["volume", "rm", &volume])
             .output()
             .unwrap();
-        std::fs::remove_dir_all(&root).unwrap();
+        crate::test_support::remove_settings_root(&root).unwrap();
         assert!(
             stopped.status.success(),
             "stop only the isolated fixture project"
@@ -5604,7 +5605,7 @@ mod tests {
             );
             assert_eq!(problem.said, expected);
             assert_eq!(trace, [format!("saved-secret:{}", saved_api_key(provider))]);
-            let _ = std::fs::remove_dir_all(root);
+            let _ = crate::test_support::remove_settings_root(root);
         }
     }
 
@@ -5648,7 +5649,7 @@ mod tests {
                 }
                 other => panic!("unexpected credential: {other:?}"),
             }
-            let _ = std::fs::remove_dir_all(root);
+            let _ = crate::test_support::remove_settings_root(root);
         }
     }
 
@@ -5750,7 +5751,7 @@ mod tests {
                 "different root must not read a credential"
             ))
             .is_err());
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -5783,7 +5784,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(reads, 1);
         assert!(!error.said.contains("synthetic-other-key"));
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -6083,8 +6084,8 @@ mod tests {
 
         assert_compose_down_ran_under(&record, &active);
         assert!(shell.root.lock().unwrap().is_none());
-        let _ = std::fs::remove_dir_all(active);
-        let _ = std::fs::remove_dir_all(fallback);
+        let _ = crate::test_support::remove_settings_root(active);
+        let _ = crate::test_support::remove_settings_root(fallback);
     }
 
     #[test]
@@ -6112,8 +6113,8 @@ mod tests {
 
         assert_compose_down_ran_under(&record, &active);
         assert!(shell.root.lock().unwrap().is_none());
-        let _ = std::fs::remove_dir_all(active);
-        let _ = std::fs::remove_dir_all(fallback);
+        let _ = crate::test_support::remove_settings_root(active);
+        let _ = crate::test_support::remove_settings_root(fallback);
     }
 
     #[test]
@@ -6165,8 +6166,8 @@ mod tests {
             "{problem}"
         );
         assert_eq!(shell.root.lock().unwrap().as_ref(), Some(&active));
-        let _ = std::fs::remove_dir_all(active);
-        let _ = std::fs::remove_dir_all(fallback);
+        let _ = crate::test_support::remove_settings_root(active);
+        let _ = crate::test_support::remove_settings_root(fallback);
     }
 
     #[test]
@@ -6217,8 +6218,8 @@ mod tests {
             "{failures:?}"
         );
         assert_eq!(shell.root.lock().unwrap().as_ref(), Some(&active));
-        let _ = std::fs::remove_dir_all(active);
-        let _ = std::fs::remove_dir_all(fallback);
+        let _ = crate::test_support::remove_settings_root(active);
+        let _ = crate::test_support::remove_settings_root(fallback);
     }
 
     #[test]
@@ -6236,8 +6237,8 @@ mod tests {
             shell.selected_root.lock().unwrap().as_ref(),
             Some(&selected)
         );
-        let _ = std::fs::remove_dir_all(selected);
-        let _ = std::fs::remove_dir_all(fallback);
+        let _ = crate::test_support::remove_settings_root(selected);
+        let _ = crate::test_support::remove_settings_root(fallback);
     }
 
     #[test]
@@ -6254,8 +6255,8 @@ mod tests {
             shell.selected_root.lock().unwrap().as_ref(),
             Some(&selected)
         );
-        let _ = std::fs::remove_dir_all(selected);
-        let _ = std::fs::remove_dir_all(fallback);
+        let _ = crate::test_support::remove_settings_root(selected);
+        let _ = crate::test_support::remove_settings_root(fallback);
     }
 
     #[test]
@@ -6270,7 +6271,7 @@ mod tests {
             shell.selected_root.lock().unwrap().as_ref(),
             Some(&fallback)
         );
-        let _ = std::fs::remove_dir_all(fallback);
+        let _ = crate::test_support::remove_settings_root(fallback);
     }
 
     #[test]
@@ -6337,8 +6338,8 @@ mod tests {
             std::fs::read_to_string(fallback.join("sentinel")).unwrap(),
             "default-root-untouched"
         );
-        let _ = std::fs::remove_dir_all(selected);
-        let _ = std::fs::remove_dir_all(fallback);
+        let _ = crate::test_support::remove_settings_root(selected);
+        let _ = crate::test_support::remove_settings_root(fallback);
     }
 
     // End-to-end command tests: only the Tauri window and external engine are synthetic.
@@ -6634,8 +6635,9 @@ fn main() {
                     "CONTAINER_CLEANUP={}",
                     serde_json::json!({"base":self.base,"bin":self.path.bin(),"commands":self.commands(),"affinity":std::fs::read_to_string(self.base.join("affinity.log")).unwrap_or_default(),"engineBinarySha256":format!("{:x}",Sha256::digest(std::fs::read(self.path.bin().join("docker")).unwrap())),"persistentFixtureProcesses":0})
                 );
-                std::fs::remove_dir_all(&self.base).expect("independent private fixture cleanup");
-                std::fs::remove_dir_all(self.path.bin())
+                crate::test_support::remove_settings_root(&self.base)
+                    .expect("independent private fixture cleanup");
+                crate::test_support::remove_settings_root(self.path.bin())
                     .expect("independent engine fixture cleanup");
                 assert!(!self.base.exists());
                 assert!(!self.path.bin().exists());
@@ -7349,7 +7351,8 @@ fn main() {
         impl Drop for Cleanup {
             fn drop(&mut self) {
                 for path in &self.0 {
-                    std::fs::remove_dir_all(path).expect("remove owned IPC fixture");
+                    crate::test_support::remove_settings_root(path)
+                        .expect("remove owned IPC fixture");
                 }
             }
         }
@@ -7719,8 +7722,8 @@ fn main() {
             !root.join("node_modules").exists(),
             "dependency install must not run after dead service"
         );
-        let _ = std::fs::remove_dir_all(root);
-        let _ = std::fs::remove_dir_all(record.parent().expect("record parent"));
+        let _ = crate::test_support::remove_settings_root(root);
+        let _ = crate::test_support::remove_settings_root(record.parent().expect("record parent"));
     }
 
     #[test]
@@ -7792,8 +7795,8 @@ fn main() {
             commands.contains("\tcompose logs --tail 3 agent-langgraph\n"),
             "selected dead LangGraph service should get reported: {commands}"
         );
-        let _ = std::fs::remove_dir_all(root);
-        let _ = std::fs::remove_dir_all(record.parent().expect("record parent"));
+        let _ = crate::test_support::remove_settings_root(root);
+        let _ = crate::test_support::remove_settings_root(record.parent().expect("record parent"));
     }
 
     #[test]
@@ -7838,7 +7841,7 @@ fn main() {
             body.pointer("/messages/0/content").and_then(|v| v.as_str()),
             Some("What is 17 times 23?")
         );
-        let _ = std::fs::remove_dir_all(root);
+        let _ = crate::test_support::remove_settings_root(root);
     }
 
     #[test]
@@ -7881,7 +7884,7 @@ fn main() {
             "{:?}",
             request.headers
         );
-        let _ = std::fs::remove_dir_all(root);
+        let _ = crate::test_support::remove_settings_root(root);
     }
 
     #[test]
@@ -7927,7 +7930,7 @@ fn main() {
             "{detail}"
         );
         let _ = server.request();
-        let _ = std::fs::remove_dir_all(root);
+        let _ = crate::test_support::remove_settings_root(root);
     }
 
     /// Exercise the generated command and the settings writer/reader, with real loopback HTTP
@@ -8115,7 +8118,7 @@ fn main() {
                     .headers
                     .iter()
                     .any(|header| header == "x-openbot-agent-token: synthetic-ask-token");
-            std::fs::remove_dir_all(&root).unwrap();
+            crate::test_support::remove_settings_root(&root).unwrap();
             println!(
                 "F5499_ASK_IPC={}",
                 serde_json::json!({
@@ -8128,7 +8131,7 @@ fn main() {
                 failures.push(case);
             }
         }
-        std::fs::remove_dir_all(path.bin()).unwrap();
+        crate::test_support::remove_settings_root(path.bin()).unwrap();
         assert!(
             failures.is_empty(),
             "incorrect endpoint diagnostics: {failures:?}"
@@ -8193,8 +8196,8 @@ fn main() {
                 .any(|line| line.ends_with("\tcompose logs --tail 40 agent-harness")),
             "{commands}"
         );
-        let _ = std::fs::remove_dir_all(root);
-        let _ = std::fs::remove_dir_all(record.parent().expect("record parent"));
+        let _ = crate::test_support::remove_settings_root(root);
+        let _ = crate::test_support::remove_settings_root(record.parent().expect("record parent"));
     }
 
     #[test]
@@ -8261,8 +8264,8 @@ fn main() {
                 .any(|line| line.ends_with("\tcompose logs --tail 40 agent-langgraph")),
             "{commands}"
         );
-        let _ = std::fs::remove_dir_all(root);
-        let _ = std::fs::remove_dir_all(record.parent().expect("record parent"));
+        let _ = crate::test_support::remove_settings_root(root);
+        let _ = crate::test_support::remove_settings_root(record.parent().expect("record parent"));
     }
 
     fn write_installed_deployment(root: &Path) {
@@ -8454,8 +8457,8 @@ fn main() {
         }));
         assert_eq!(server_b.request().path, "/api/capabilities");
 
-        std::fs::remove_dir_all(root_a).unwrap();
-        std::fs::remove_dir_all(root_b).unwrap();
+        crate::test_support::remove_settings_root(root_a).unwrap();
+        crate::test_support::remove_settings_root(root_b).unwrap();
     }
 
     #[test]
@@ -8468,7 +8471,7 @@ fn main() {
             Err(Problem::with("ownership unavailable", "synthetic failure"))
         }));
         assert_eq!(server.request().path, "/api/capabilities");
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[cfg(unix)]
@@ -8554,7 +8557,7 @@ fn main() {
             if self.base.is_file() {
                 std::fs::remove_file(&self.base).unwrap();
             } else {
-                std::fs::remove_dir_all(&self.base).unwrap();
+                crate::test_support::remove_settings_root(&self.base).unwrap();
             }
         }
     }
@@ -9251,7 +9254,7 @@ fn main() {
                 if mode == "cleanup-refuses" {
                     // A real filesystem failure prevents both the second spawn and verification
                     // of the first child's deployment. No cleanup failure is mocked away.
-                    std::fs::remove_dir_all(&fixture.base).unwrap();
+                    crate::test_support::remove_settings_root(&fixture.base).unwrap();
                     std::fs::write(&fixture.base, b"blocked fixture parent").unwrap();
                 }
             },
@@ -9568,7 +9571,7 @@ fn main() {
             ))
             .unwrap()
         );
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[cfg(unix)]
@@ -9618,7 +9621,7 @@ fn main() {
             let _ = child.kill();
             let _ = child.wait();
         }
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[cfg(unix)]
@@ -9664,7 +9667,7 @@ fn main() {
         assert!(!detail.contains("forced cleanup"), "{detail}");
         assert!(shell.root.lock().unwrap().is_none());
         assert!(children.is_empty());
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[cfg(unix)]
@@ -9709,7 +9712,7 @@ fn main() {
             ))
             .unwrap()
         );
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[cfg(unix)]
@@ -9773,7 +9776,7 @@ fn main() {
             ))
             .unwrap()
         );
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -9831,7 +9834,7 @@ fn main() {
         let next = NEXT_TEMP_ROOT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut path = std::env::temp_dir();
         path.push(format!("{name}-{}-{next}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
+        let _ = crate::test_support::remove_settings_root(&path);
         std::fs::create_dir_all(&path).unwrap();
         openbot_desktop_lib::settings_root::SettingsRoot::select_native(&path).unwrap();
         settings_root::SettingsRoot::select_native(&path)
@@ -10128,7 +10131,7 @@ fn main() {
                 let _ = self.app_child.kill();
             }
             let _ = self.app_child.wait();
-            let _ = std::fs::remove_dir_all(&self.base);
+            let _ = crate::test_support::remove_settings_root(&self.base);
         }
     }
 
@@ -10149,8 +10152,8 @@ fn main() {
             "OPENAI_API_KEY",
             "synthetic-path-regression-key",
         );
-        std::fs::remove_dir_all(&root).expect("remove owned credential fixture");
-        std::fs::remove_dir_all(path.bin()).expect("remove owned engine fixture");
+        crate::test_support::remove_settings_root(&root).expect("remove owned credential fixture");
+        crate::test_support::remove_settings_root(path.bin()).expect("remove owned engine fixture");
         saved.expect("restricted engine PATH must retain Windows protected-storage support");
     }
 

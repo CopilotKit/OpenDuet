@@ -286,7 +286,7 @@ mod port_tests {
         assert!(settings.contains("CUSTOM=kept"));
         assert!(settings.contains("OPENAI_API_KEY=synthetic-kept"));
         drop(foreign);
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -318,7 +318,7 @@ mod port_tests {
                 std::io::ErrorKind::InvalidData
             );
         }
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 }
 
@@ -1219,7 +1219,7 @@ mod tests {
                 assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
             }
         }
-        std::fs::remove_dir_all(dir).unwrap();
+        crate::test_support::remove_settings_root(dir).unwrap();
     }
 
     #[test]
@@ -1237,7 +1237,7 @@ mod tests {
             assert!(!error.to_string().contains("public-marker"));
             assert!(!path.exists());
         }
-        std::fs::remove_dir_all(dir).unwrap();
+        crate::test_support::remove_settings_root(dir).unwrap();
     }
 
     #[test]
@@ -1256,7 +1256,7 @@ mod tests {
             write(&path, &owned, &BTreeMap::new()).unwrap();
         }
         let text = std::fs::read_to_string(&path).unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = crate::test_support::remove_settings_root(&dir);
 
         assert_eq!(text.matches(BANNER).count(), 1);
         // And the file is the same size on the fifth start as on the first.
@@ -1283,7 +1283,7 @@ HTTPS_PROXY=http://proxy:8080
         write(&path, &owned, &BTreeMap::new()).unwrap();
 
         let text = std::fs::read_to_string(&path).unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = crate::test_support::remove_settings_root(&dir);
 
         assert!(text.contains("# our proxy needs this"));
         assert!(text.contains("HTTPS_PROXY=http://proxy:8080"));
@@ -1317,7 +1317,7 @@ HTTPS_PROXY=http://proxy:8080
         (&held).read_to_string(&mut previous_bytes).unwrap();
         let current_bytes = std::fs::read_to_string(&path).unwrap();
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-        std::fs::remove_dir_all(dir).unwrap();
+        crate::test_support::remove_settings_root(dir).unwrap();
 
         result.unwrap();
         assert_eq!(previous_bytes, "PUBLIC_SETTING=previous\n");
@@ -1341,7 +1341,7 @@ HTTPS_PROXY=http://proxy:8080
         write(&path, &owned, &BTreeMap::new()).unwrap();
 
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = crate::test_support::remove_settings_root(&dir);
         assert_eq!(mode, 0o600);
     }
 
@@ -1678,7 +1678,7 @@ HTTPS_PROXY=http://proxy:8080
         );
         assert!(written.contains("# a comment"));
         assert!(written.contains("COMPUTER_SUPERVISOR_URL="));
-        std::fs::remove_dir_all(&dir).ok();
+        crate::test_support::remove_settings_root(&dir).ok();
     }
 
     #[test]
@@ -1714,7 +1714,7 @@ HTTPS_PROXY=http://proxy:8080
             1,
             "the key was written twice"
         );
-        std::fs::remove_dir_all(&dir).ok();
+        crate::test_support::remove_settings_root(&dir).ok();
     }
 
     #[test]
@@ -1741,7 +1741,7 @@ HTTPS_PROXY=http://proxy:8080
             std::fs::read_to_string(&other).unwrap(),
             "INTELLIGENCE_API_KEY=kept\n"
         );
-        std::fs::remove_dir_all(&dir).unwrap();
+        crate::test_support::remove_settings_root(&dir).unwrap();
     }
 
     fn env_at(dir: &std::path::Path) -> std::path::PathBuf {
@@ -1781,7 +1781,7 @@ HTTPS_PROXY=http://proxy:8080
         let after_install = std::fs::read_to_string(&path).unwrap();
         write(&path, &fresh(), &BTreeMap::new()).unwrap();
         let after_restart = std::fs::read_to_string(&path).unwrap();
-        std::fs::remove_dir_all(&dir).ok();
+        crate::test_support::remove_settings_root(&dir).ok();
 
         for key in MINTED {
             assert_eq!(
@@ -1807,7 +1807,7 @@ HTTPS_PROXY=http://proxy:8080
             &std::fs::read_to_string(&path).unwrap(),
             "KEY_ENCRYPTION_KEY",
         );
-        std::fs::remove_dir_all(&dir).ok();
+        crate::test_support::remove_settings_root(&dir).ok();
 
         assert_eq!(
             installed, restarted,
@@ -1821,7 +1821,7 @@ HTTPS_PROXY=http://proxy:8080
         let path = env_at(&dir);
         write(&path, &fresh(), &BTreeMap::new()).unwrap();
         let written = std::fs::read_to_string(&path).unwrap();
-        std::fs::remove_dir_all(&dir).ok();
+        crate::test_support::remove_settings_root(&dir).ok();
 
         for key in MINTED {
             let value = value_of(&written, key);
@@ -1848,7 +1848,7 @@ HTTPS_PROXY=http://proxy:8080
 
         write(&path, &fresh(), &BTreeMap::new()).unwrap();
         let written = std::fs::read_to_string(&path).unwrap();
-        std::fs::remove_dir_all(&dir).ok();
+        crate::test_support::remove_settings_root(&dir).ok();
 
         for published in PUBLISHED {
             assert!(
@@ -1867,7 +1867,7 @@ HTTPS_PROXY=http://proxy:8080
 
             write(&path, &fresh(), &BTreeMap::new()).unwrap();
             let written = std::fs::read_to_string(&path).unwrap();
-            std::fs::remove_dir_all(&dir).ok();
+            crate::test_support::remove_settings_root(&dir).ok();
 
             let value = value_of(&written, "KEY_ENCRYPTION_KEY");
             assert_ne!(
@@ -1890,7 +1890,7 @@ HTTPS_PROXY=http://proxy:8080
 
         write(&path, &fresh(), &BTreeMap::new()).unwrap();
         let written = std::fs::read_to_string(&path).unwrap();
-        std::fs::remove_dir_all(&dir).ok();
+        crate::test_support::remove_settings_root(&dir).ok();
 
         assert_ne!(
             value_of(&written, "KEY_ENCRYPTION_KEY"),
@@ -1907,7 +1907,7 @@ HTTPS_PROXY=http://proxy:8080
 
         write(&path, &fresh(), &BTreeMap::new()).unwrap();
         let written = std::fs::read_to_string(&path).unwrap();
-        std::fs::remove_dir_all(&dir).ok();
+        crate::test_support::remove_settings_root(&dir).ok();
 
         assert_eq!(value_of(&written, "KEY_ENCRYPTION_KEY"), theirs);
     }
@@ -1932,7 +1932,7 @@ HTTPS_PROXY=http://proxy:8080
         );
         write(&path, &moved, &BTreeMap::new()).unwrap();
         let written = std::fs::read_to_string(&path).unwrap();
-        std::fs::remove_dir_all(&dir).ok();
+        crate::test_support::remove_settings_root(&dir).ok();
 
         assert_eq!(value_of(&written, "SERVER_PORT"), "3999");
         assert_eq!(
@@ -2230,7 +2230,7 @@ mod model_tests {
                 [format!("PICKED_HARNESS_SOURCE={expected}")]
             );
         }
-        std::fs::remove_dir_all(dir).unwrap();
+        crate::test_support::remove_settings_root(dir).unwrap();
     }
 
     /// Nothing picked writes none of it, so the package's gated rows stay dropped.
@@ -2375,7 +2375,7 @@ mod model_tests {
             let mode = std::fs::metadata(&path).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600, "the store was readable by others");
         }
-        std::fs::remove_dir_all(&dir).ok();
+        crate::test_support::remove_settings_root(&dir).ok();
     }
 
     /**
@@ -2727,7 +2727,7 @@ mod model_tests {
         // Blank is not a value: the writer clears keys a choice does not imply, and handing those
         // back would undo that.
         assert!(!found.contains_key("INTELLIGENCE_API_URL"));
-        std::fs::remove_dir_all(&dir).ok();
+        crate::test_support::remove_settings_root(&dir).ok();
     }
 
     #[test]
@@ -2749,7 +2749,7 @@ mod model_tests {
         let invalid = read_already_set(&path, &["INTELLIGENCE_API_KEY"])
             .expect_err("invalid UTF-8 must not be treated as absent");
         assert_eq!(invalid.kind(), std::io::ErrorKind::InvalidData);
-        std::fs::remove_dir_all(&dir).ok();
+        crate::test_support::remove_settings_root(&dir).ok();
     }
 
     #[test]
@@ -2769,7 +2769,7 @@ mod model_tests {
 
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
         assert_eq!(std::fs::read(&path).unwrap(), original);
-        std::fs::remove_dir_all(&dir).ok();
+        crate::test_support::remove_settings_root(&dir).ok();
     }
 
     /// Only what the wizard asks about. The rest of that file is somebody else's.
@@ -2782,7 +2782,7 @@ mod model_tests {
         let found = already_set(&path, &["INTELLIGENCE_API_KEY"]).unwrap();
         assert_eq!(found.len(), 1);
         assert!(!found.contains_key("PRIVATE_THING"));
-        std::fs::remove_dir_all(&dir).ok();
+        crate::test_support::remove_settings_root(&dir).ok();
     }
 
     /// No file is not an error; it is a first run.

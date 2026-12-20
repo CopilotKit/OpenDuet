@@ -3033,7 +3033,7 @@ mod tests {
         assert!(!detail.contains(&"old output must be omitted\n".repeat(20)));
         assert!(detail.len() < 8_500, "unbounded startup diagnostic");
         assert!(detail.lines().count() <= 42, "too many startup log lines");
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -3428,7 +3428,7 @@ fn main() {
                 );
             }
         }
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[cfg(unix)]
@@ -3546,7 +3546,7 @@ fn main() {
             );
             assert!(unix_process(self.parent.id()).unwrap().is_none());
             assert!(unix_process(self.leaf.pid).unwrap().is_none());
-            std::fs::remove_dir_all(&self.root).unwrap();
+            crate::test_support::remove_settings_root(&self.root).unwrap();
         }
     }
 
@@ -4042,7 +4042,7 @@ fn main() {
         }
         std::fs::write(&ps, "#!/bin/sh\nprintf '101 100\\n102 101\\n'\n").unwrap();
         assert_eq!(unix_inventory_with(&ps).unwrap(), [(101, 100), (102, 101)]);
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[cfg(unix)]
@@ -4076,7 +4076,7 @@ fn main() {
             recorded_host_processes(&root).unwrap().is_empty(),
             "Windows v1 reader must not treat Unix records as Windows evidence"
         );
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[cfg(unix)]
@@ -4137,7 +4137,7 @@ fn main() {
             .unwrap()
             .contains("replace pidfile"));
         assert_eq!(std::fs::read_dir(root.join(".logs")).unwrap().count(), 1);
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -4247,7 +4247,7 @@ fn main() {
                 }
                 child.wait().unwrap();
             }
-            std::fs::remove_dir_all(&self.root).unwrap();
+            crate::test_support::remove_settings_root(&self.root).unwrap();
         }
     }
 
@@ -4494,7 +4494,7 @@ fn main() {
         assert!(fixture
             .log()
             .contains(&format!("taskkill\t/PID {pid} /T /F")));
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[cfg(unix)]
@@ -4526,7 +4526,7 @@ fn main() {
             assert!(alive);
             assert_eq!(std::fs::read(host_pids_path(&root)).unwrap(), original);
             assert!(!fixture.log().contains("taskkill\t"));
-            std::fs::remove_dir_all(root).unwrap();
+            crate::test_support::remove_settings_root(root).unwrap();
         }
     }
 
@@ -4590,7 +4590,7 @@ fn main() {
                 "installed": installed.as_ref().ok(),
             })
         );
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
         assert!(first
             .unwrap_err()
             .contains("synthetic interrupted dependency download"));
@@ -4719,7 +4719,7 @@ fn main() {
             } else {
                 std::env::remove_var("OPENBOT_FAKE_ENGINE_SCENARIO");
             }
-            std::fs::remove_dir_all(&self.bin).ok();
+            crate::test_support::remove_settings_root(&self.bin).ok();
         }
     }
 
@@ -4972,7 +4972,7 @@ fn main() {
             } else {
                 std::env::remove_var("DTA028_CLEANUP_LOG");
             }
-            std::fs::remove_dir_all(&self.bin).ok();
+            crate::test_support::remove_settings_root(&self.bin).ok();
         }
     }
 
@@ -5125,7 +5125,7 @@ fn main() {
                 .is_some_and(|detail| detail.contains("could not run docker compose ps -a")),
             "{problem:?}"
         );
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -5154,7 +5154,7 @@ fn main() {
         );
         assert!(detail.contains("compose ps refused"), "{detail}");
         assert!(detail.contains("agent-computer\tUp"), "{detail}");
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -5172,7 +5172,7 @@ fn main() {
             .expect("a successful empty listing is healthy");
 
         assert!(dead.is_empty());
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -5190,7 +5190,7 @@ fn main() {
             .expect("blank service inspection output is empty health evidence");
 
         assert!(dead.is_empty());
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -5221,7 +5221,7 @@ fn main() {
                 "{problem:?}"
             );
         }
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -5242,7 +5242,7 @@ fn main() {
             dead,
             vec![("server".to_string(), "last reason".to_string())]
         );
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[cfg(test)]
@@ -5314,7 +5314,7 @@ fn main() {
         );
         let log = fixture.log();
         let replacement_created = root.join("foreign-replacement").exists();
-        std::fs::remove_dir_all(&root).unwrap();
+        crate::test_support::remove_settings_root(&root).unwrap();
         assert!(
             replacement_created,
             "fixture must replace the child after the owned root is stopped"
@@ -5372,7 +5372,7 @@ fn main() {
         let stopped = stop_windows_processes_under_with(&root, &recorded, &processes, &taskkill)
             .expect("all synthetic Windows cleanup commands should succeed");
         assert_eq!(stopped, 2);
-        let _ = std::fs::remove_dir_all(root);
+        let _ = crate::test_support::remove_settings_root(root);
     }
 
     fn windows_cleanup_evidence_fixture() -> (PathBuf, CleanupCommandFixture) {
@@ -5409,7 +5409,7 @@ fn main() {
         );
         let retained = std::fs::read(&path).ok();
         let log = fixture.log();
-        std::fs::remove_dir_all(&root).unwrap();
+        crate::test_support::remove_settings_root(&root).unwrap();
         assert!(!log.contains("taskkill\t"), "{log}");
         assert!(
             result.is_err(),
@@ -5452,7 +5452,7 @@ fn main() {
             assert!(log.contains("powershell\t"), "{log}");
             assert!(!log.contains("taskkill\t"), "{log}");
         }
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -5493,7 +5493,7 @@ fn main() {
         assert!(problem.detail.unwrap().contains("could not read pidfile"));
         assert!(path.is_dir());
         assert!(fixture.log().is_empty());
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -5541,7 +5541,7 @@ fn main() {
             .contains("lacks usable identity metadata"));
         assert_eq!(std::fs::read(&path).unwrap(), original);
         assert!(!fixture.log().contains("taskkill\t"));
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -5596,7 +5596,7 @@ fn main() {
         );
         assert!(!path.exists());
         assert!(!fixture.log().contains("/PID 9001"));
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -5641,7 +5641,7 @@ fn main() {
             assert_eq!(std::fs::read(&path).unwrap(), before);
             assert_eq!(fixture.log(), "");
         }
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -5679,7 +5679,7 @@ fn main() {
         assert!(detail.contains("could not remove pidfile"), "{detail}");
         assert!(detail.contains(&path.display().to_string()), "{detail}");
         assert!(path.is_dir());
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[cfg(test)]
@@ -5811,9 +5811,10 @@ fn main() {
         let _ = inert.wait();
         let _ = listener.kill();
         listener.wait().expect("reap owned listener");
-        std::fs::remove_dir_all(listener_dir).expect("remove owned listener fixture");
-        std::fs::remove_dir_all(root_a).unwrap();
-        std::fs::remove_dir_all(root_b).unwrap();
+        crate::test_support::remove_settings_root(listener_dir)
+            .expect("remove owned listener fixture");
+        crate::test_support::remove_settings_root(root_a).unwrap();
+        crate::test_support::remove_settings_root(root_b).unwrap();
     }
 
     #[test]
@@ -5863,7 +5864,7 @@ fn main() {
         assert!(log.contains("powershell\t"), "{log}");
         assert!(log.contains("netstat\t-ano\n"), "{log}");
         assert!(!log.contains("taskkill\t"), "{log}");
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -5886,7 +5887,7 @@ fn main() {
         )
         .unwrap());
         assert!(fixture.log().is_empty(), "{}", fixture.log());
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     fn probe_windows_port_ownership_fixture(
@@ -5918,7 +5919,7 @@ fn main() {
             &fixture.command("netstat"),
         );
         let log = fixture.log();
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
         assert!(log.contains("powershell\t"), "{log}");
         assert!(log.contains("netstat\t"), "{log}");
         assert!(!log.contains("taskkill\t"), "{log}");
@@ -6047,7 +6048,7 @@ fn main() {
         );
         assert!(detail.contains(&path.display().to_string()));
         assert_eq!(std::fs::read(&path).unwrap(), b"[42]");
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -6076,7 +6077,7 @@ fn main() {
         assert_eq!(std::fs::read(&path).unwrap(), b"[43,44]");
         assert_eq!(recorded_host_pids(&root).unwrap(), [43, 44]);
         assert_eq!(std::fs::read_dir(&logs).unwrap().count(), 1);
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[cfg(target_os = "macos")]
@@ -6107,7 +6108,7 @@ fn main() {
             std::fs::read_dir(path.parent().unwrap()).unwrap().count(),
             1
         );
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     /// The pids survive the window that started them, which is the whole point of writing them.
@@ -6126,7 +6127,7 @@ fn main() {
         // Corrupt evidence must stop cleanup before any process is selected.
         std::fs::write(host_pids_path(&dir), "not json").unwrap();
         assert!(recorded_host_pids(&dir).is_err());
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = crate::test_support::remove_settings_root(&dir);
     }
 
     #[test]
@@ -6174,7 +6175,7 @@ fn main() {
             .unwrap()
             .contains(&path.display().to_string()));
         assert!(recorded_host_processes(&root).is_err());
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -6282,7 +6283,7 @@ fn main() {
             !log.contains("taskkill\t") && !log.contains("netstat\t"),
             "{log}"
         );
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -6335,7 +6336,7 @@ fn main() {
             assert!(detail.contains("identity"), "{detail}");
             assert_eq!(std::fs::read(&path).unwrap(), prior);
             assert!(!fixture.log().contains("taskkill\t"));
-            std::fs::remove_dir_all(root).unwrap();
+            crate::test_support::remove_settings_root(root).unwrap();
         }
     }
 
@@ -6381,7 +6382,7 @@ fn main() {
             !log.contains("taskkill\t") && !log.contains("netstat\t"),
             "{log}"
         );
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -6423,7 +6424,7 @@ fn main() {
         );
         assert_eq!(std::fs::read(&path).unwrap(), prior);
         assert_eq!(fixture.log(), "");
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -6497,7 +6498,7 @@ fn main() {
             !log.contains("taskkill\t") && !log.contains("netstat\t"),
             "{log}"
         );
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -6546,7 +6547,7 @@ fn main() {
             0
         );
         assert!(!fixture.log().contains("taskkill\t"));
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     /// A manifest with a byte-order mark in front of it is still a manifest.
@@ -6565,7 +6566,7 @@ fn main() {
         )
         .unwrap();
         assert_eq!(missing_script(&dir), None);
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = crate::test_support::remove_settings_root(&dir);
     }
 
     /// And a manifest that is genuinely broken says so, rather than blaming the version.
@@ -6578,7 +6579,7 @@ fn main() {
         let problem = missing_script(&dir).expect("a broken manifest is a problem");
         assert!(problem.contains("cannot be read as JSON"), "{problem}");
         assert!(!problem.contains("older than"), "{problem}");
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = crate::test_support::remove_settings_root(&dir);
     }
 
     #[test]
@@ -6601,7 +6602,7 @@ fn main() {
         let problem = deployment_problem(&dir).expect("still missing the three processes");
         assert!(problem.contains("server"), "{problem}");
 
-        std::fs::remove_dir_all(&dir).ok();
+        crate::test_support::remove_settings_root(&dir).ok();
     }
 
     #[test]
@@ -6621,7 +6622,7 @@ fn main() {
         let problem = deployment_problem(&dir).expect("an older deployment is a problem");
         assert!(problem.contains(APP_SCRIPT), "{problem}");
         assert!(problem.to_lowercase().contains("older"), "{problem}");
-        std::fs::remove_dir_all(&dir).ok();
+        crate::test_support::remove_settings_root(&dir).ok();
     }
 
     #[test]
@@ -6638,7 +6639,7 @@ fn main() {
         )
         .unwrap();
         assert!(deployment_problem(&dir).is_none());
-        std::fs::remove_dir_all(&dir).ok();
+        crate::test_support::remove_settings_root(&dir).ok();
     }
 
     #[test]
@@ -6929,7 +6930,7 @@ fn main() {
             .unwrap(),
             ["first.yml", "custom.yml"]
         );
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -6949,7 +6950,7 @@ fn main() {
         let mac_podman = harness_port_overlay(&root, true).unwrap().unwrap();
         assert!(mac_podman.contains("127.0.0.1:52106:4206"));
         assert!(!mac_podman.contains("[::1]"));
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -7005,7 +7006,7 @@ fn main() {
             std::fs::read_to_string(root.join("docker-compose.yml")).unwrap(),
             source
         );
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     /// Real Compose merging is the important assertion: without !override, IPv6 ports survive.
@@ -7070,7 +7071,7 @@ fn main() {
             assert_eq!(std::fs::read_to_string(root.join(".env")).unwrap(), settings);
             assert_eq!(std::fs::read_to_string(root.join("docker-compose.yml")).unwrap(), source);
         }
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[cfg(target_os = "macos")]
@@ -7564,7 +7565,7 @@ fn main() {
                     .collect::<Vec<_>>(),
                 [self.ready.api, self.ready.app]
             );
-            std::fs::remove_dir_all(&self.root).unwrap();
+            crate::test_support::remove_settings_root(&self.root).unwrap();
         }
     }
 
@@ -7906,6 +7907,6 @@ fn main() {
         assert!(!owns("worker", 45123));
         let log = fixture.log();
         assert!(!log.contains("taskkill"), "{log}");
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 }

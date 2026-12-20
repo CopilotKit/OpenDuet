@@ -6,6 +6,10 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
+#[cfg(windows)]
+#[path = "settings_root_windows.rs"]
+mod windows;
+
 static SELECTED: OnceLock<Mutex<BTreeMap<PathBuf, Arc<SettingsRoot>>>> = OnceLock::new();
 
 pub struct SettingsRoot {
@@ -99,28 +103,23 @@ impl SettingsRoot {
         let (existing, identity) = self.read_snapshot()?;
         let bytes = compose(existing.clone())?;
         let name = format!(".openbot-settings-{:016x}.tmp", rand::random::<u64>());
-        let mut options = OpenOptions::new();
-        options
-            .write(true)
-            .create_new(true)
-            .follow(FollowSymlinks::No);
-        #[cfg(unix)]
-        {
-            use cap_std::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
+        #[cfg(not(windows))]
+        let mut file = {
+            let mut options = OpenOptions::new();
+            options
+                .write(true)
+                .create_new(true)
+                .follow(FollowSymlinks::No);
+            #[cfg(unix)]
+            {
+                use cap_std::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            self.dir.open_with(&name, &options)?
+        };
         #[cfg(windows)]
-        {
-            use cap_std::fs::OpenOptionsExt;
-            use windows_sys::Win32::{Foundation::GENERIC_WRITE, Storage::FileSystem::WRITE_DAC};
-            // SetSecurityInfo needs WRITE_DAC on this exact newly-created handle.
-            options.access_mode(GENERIC_WRITE | WRITE_DAC);
-        }
-        // Only clean up a name we successfully created.
-        let mut file = self.dir.open_with(&name, &options)?;
+        let mut file = windows::create(&self.dir, &name)?;
         let result = (|| {
-            #[cfg(windows)]
-            make_private(&file)?;
             file.write_all(&bytes)?;
             file.sync_all()?;
             self.verify()?;
@@ -132,13 +131,19 @@ impl SettingsRoot {
                     "Settings changed during the update. Review the existing file and retry.",
                 ));
             }
+            #[cfg(not(windows))]
             self.dir.rename(&name, &self.dir, ".env")?;
+            #[cfg(windows)]
+            windows::publish(&file, &self.dir)?;
             #[cfg(unix)]
             self.dir.try_clone()?.into_std_file().sync_all()?;
             Ok(())
         })();
         if result.is_err() {
+            #[cfg(not(windows))]
             let _ = self.dir.remove_file(&name);
+            #[cfg(windows)]
+            let _ = windows::discard(&file);
         }
         result
     }
@@ -176,86 +181,6 @@ fn require_ntfs(dir: &Dir) -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(windows)]
-fn make_private(file: &cap_std::fs::File) -> io::Result<()> {
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::{
-        Foundation::*,
-        Security::{Authorization::*, *},
-        System::Threading::*,
-    };
-    // Restrict the newly-created empty file before any setting bytes are written. Inheriting a
-    // shared installation folder's ACL would otherwise publish credentials through the staging file.
-    // SAFETY: successful token queries initialize the aligned buffer below. TOKEN_USER and
-    // its SID remain in that buffer through SetEntriesInAclW. The ACL returned by Windows
-    // stays live through SetSecurityInfo and is released exactly once with LocalFree.
-    unsafe {
-        let mut token = std::ptr::null_mut();
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let mut needed = 0;
-        GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut needed);
-        if needed < std::mem::size_of::<TOKEN_USER>() as u32 || needed > 4096 {
-            CloseHandle(token);
-            return Err(recovery());
-        }
-        let mut buffer = vec![0usize; (needed as usize).div_ceil(std::mem::size_of::<usize>())];
-        let ok = GetTokenInformation(
-            token,
-            TokenUser,
-            buffer.as_mut_ptr().cast(),
-            needed,
-            &mut needed,
-        );
-        let error = io::Error::last_os_error();
-        CloseHandle(token);
-        if ok == 0 {
-            return Err(error);
-        }
-        let user = &*(buffer.as_ptr().cast::<TOKEN_USER>());
-        let entry = EXPLICIT_ACCESS_W {
-            grfAccessPermissions: windows_sys::Win32::Storage::FileSystem::FILE_ALL_ACCESS,
-            grfAccessMode: SET_ACCESS,
-            grfInheritance: 0,
-            Trustee: TRUSTEE_W {
-                pMultipleTrustee: std::ptr::null_mut(),
-                MultipleTrusteeOperation: NO_MULTIPLE_TRUSTEE,
-                TrusteeForm: TRUSTEE_IS_SID,
-                TrusteeType: TRUSTEE_IS_USER,
-                ptstrName: user.User.Sid.cast(),
-            },
-        };
-        let mut dacl = std::ptr::null_mut();
-        let status = SetEntriesInAclW(1, &entry, std::ptr::null(), &mut dacl);
-        if status != 0 || dacl.is_null() {
-            if !dacl.is_null() {
-                LocalFree(dacl.cast());
-            }
-            return Err(if status == 0 {
-                recovery()
-            } else {
-                io::Error::from_raw_os_error(status as i32)
-            });
-        }
-        let status = SetSecurityInfo(
-            file.as_raw_handle(),
-            SE_FILE_OBJECT,
-            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            dacl,
-            std::ptr::null_mut(),
-        );
-        LocalFree(dacl.cast());
-        if status == 0 {
-            Ok(())
-        } else {
-            Err(io::Error::from_raw_os_error(status as i32))
-        }
-    }
-}
-
 pub fn require(root: &Path) -> io::Result<Arc<SettingsRoot>> {
     let selected = SELECTED
         .get_or_init(Default::default)
@@ -272,6 +197,17 @@ pub fn read(path: &Path) -> io::Result<String> {
     let root = require(path.parent().ok_or_else(recovery)?)?;
     let _lock = root.update.lock().unwrap();
     root.read()
+}
+
+/// End native authority for a directory tree. In-flight operations keep their own capability
+/// until they finish; subsequent requests must obtain fresh native consent.
+pub fn revoke_native_under(root: &Path) {
+    let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    SELECTED
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap()
+        .retain(|path, _| !path.starts_with(&root));
 }
 
 #[cfg(test)]
@@ -311,7 +247,9 @@ mod tests {
                 0o600
             );
         }
-        std::fs::remove_dir_all(path).unwrap();
+        drop(repeated);
+        drop(root);
+        crate::test_support::remove_settings_root(path).unwrap();
     }
 
     #[test]
@@ -337,7 +275,8 @@ mod tests {
                 "SYNTHETIC=replacement\n"
             );
             assert!(require(&path).is_err());
-            std::fs::remove_dir_all(moved).unwrap();
+            revoke_native_under(&path);
+            // The local capability is released below before cleanup.
         } else {
             // Windows can prevent the directory rename while the selected handle is retained.
             assert_eq!(
@@ -346,7 +285,11 @@ mod tests {
             );
             assert!(require(&path).is_ok());
         }
-        std::fs::remove_dir_all(path).unwrap();
+        drop(root);
+        if moved.exists() {
+            crate::test_support::remove_settings_root(moved).unwrap();
+        }
+        crate::test_support::remove_settings_root(path).unwrap();
     }
 
     #[test]
@@ -355,7 +298,7 @@ mod tests {
         let moved = path.with_extension("old");
         let selected = SettingsRoot::select_native(&path).unwrap();
         std::fs::write(path.join(".env"), "SYNTHETIC=previous\n").unwrap();
-        SELECTED.get().unwrap().lock().unwrap().remove(&path);
+        revoke_native_under(&path);
         drop(selected);
         std::fs::rename(&path, &moved).unwrap();
         std::fs::create_dir(&path).unwrap();
@@ -365,8 +308,8 @@ mod tests {
         // Only a new explicit native selection can adopt the replacement.
         SettingsRoot::select_native(&path).unwrap();
         assert_eq!(read(&path.join(".env")).unwrap(), "SYNTHETIC=substituted\n");
-        std::fs::remove_dir_all(path).unwrap();
-        std::fs::remove_dir_all(moved).unwrap();
+        crate::test_support::remove_settings_root(path).unwrap();
+        crate::test_support::remove_settings_root(moved).unwrap();
     }
 
     #[test]
@@ -379,7 +322,8 @@ mod tests {
             .is_err());
         assert_eq!(root.read().unwrap(), "SYNTHETIC=kept\n");
         assert_eq!(std::fs::read_dir(&path).unwrap().count(), 1);
-        std::fs::remove_dir_all(path).unwrap();
+        drop(root);
+        crate::test_support::remove_settings_root(path).unwrap();
     }
 
     #[test]
@@ -397,7 +341,8 @@ mod tests {
             .is_err());
         assert_eq!(root.read().unwrap(), "SYNTHETIC=replacement\n");
         assert_eq!(std::fs::read_dir(&path).unwrap().count(), 1);
-        std::fs::remove_dir_all(path).unwrap();
+        drop(root);
+        crate::test_support::remove_settings_root(path).unwrap();
     }
 
     #[cfg(unix)]
@@ -420,28 +365,20 @@ mod tests {
             root.read().is_err(),
             "opening a named pipe must not block on a writer"
         );
-        std::fs::remove_dir_all(path).unwrap();
+        drop(root);
+        crate::test_support::remove_settings_root(path).unwrap();
     }
 
     #[cfg(windows)]
-    #[test]
-    fn windows_junction_selection_and_private_acl() {
-        use std::os::windows::io::AsRawHandle;
+    fn assert_windows_private_acl(file: &impl std::os::windows::io::AsRawHandle) {
         use windows_sys::Win32::{
-            Foundation::LocalFree,
+            Foundation::{CloseHandle, LocalFree},
             Security::{Authorization::*, *},
+            System::Threading::*,
         };
-        let target = fixture("settings-ntfs-target");
-        let other = fixture("settings-ntfs-other");
-        let alias = target.with_extension("junction");
-        junction::create(&target, &alias).unwrap();
-        let root = SettingsRoot::select_native(&alias).unwrap();
-        root.update(|_| Ok(b"SYNTHETIC=private\n".to_vec()))
-            .unwrap();
-        assert_eq!(read(&target.join(".env")).unwrap(), "SYNTHETIC=private\n");
-        let file = std::fs::File::open(target.join(".env")).unwrap();
         unsafe {
             let mut descriptor = std::ptr::null_mut();
+            let mut dacl = std::ptr::null_mut();
             assert_eq!(
                 GetSecurityInfo(
                     file.as_raw_handle(),
@@ -449,7 +386,7 @@ mod tests {
                     DACL_SECURITY_INFORMATION,
                     std::ptr::null_mut(),
                     std::ptr::null_mut(),
-                    std::ptr::null_mut(),
+                    &mut dacl,
                     std::ptr::null_mut(),
                     &mut descriptor
                 ),
@@ -471,19 +408,145 @@ mod tests {
             let sddl = String::from_utf16(std::slice::from_raw_parts(text, (length - 1) as usize))
                 .unwrap();
             LocalFree(text.cast());
-            LocalFree(descriptor);
-            assert!(sddl.starts_with("D:P(A;;FA;;;"), "{sddl}");
-            assert_eq!(
-                sddl.matches('(').count(),
-                1,
-                "only the current user receives access: {sddl}"
+            let mut control = 0;
+            let mut revision = 0;
+            assert_ne!(
+                GetSecurityDescriptorControl(descriptor, &mut control, &mut revision),
+                0
             );
+            assert_ne!(control & SE_DACL_PROTECTED, 0, "{sddl}");
+            assert!(!dacl.is_null(), "{sddl}");
+            assert_eq!(
+                (*dacl).AceCount,
+                1,
+                "only one principal may receive access: {sddl}"
+            );
+            let mut raw_ace = std::ptr::null_mut();
+            assert_ne!(GetAce(dacl, 0, &mut raw_ace), 0);
+            let ace = &*raw_ace.cast::<ACCESS_ALLOWED_ACE>();
+            // ACCESS_ALLOWED_ACE_TYPE is zero in the Windows ACE_HEADER contract.
+            assert_eq!(ace.Header.AceType, 0, "{sddl}");
+            assert_eq!(u32::from(ace.Header.AceFlags) & INHERITED_ACE, 0, "{sddl}");
+            assert_eq!(
+                ace.Mask,
+                windows_sys::Win32::Storage::FileSystem::FILE_ALL_ACCESS,
+                "{sddl}"
+            );
+            let mut token = std::ptr::null_mut();
+            assert_ne!(
+                OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token),
+                0
+            );
+            let mut needed = 0;
+            GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut needed);
+            let mut buffer = vec![0usize; (needed as usize).div_ceil(std::mem::size_of::<usize>())];
+            let ok = GetTokenInformation(
+                token,
+                TokenUser,
+                buffer.as_mut_ptr().cast(),
+                needed,
+                &mut needed,
+            );
+            CloseHandle(token);
+            assert_ne!(ok, 0);
+            let user = &*buffer.as_ptr().cast::<TOKEN_USER>();
+            let trustee = std::ptr::addr_of!(ace.SidStart).cast_mut().cast();
+            assert_ne!(
+                EqualSid(user.User.Sid, trustee),
+                0,
+                "the ACE must name the current user: {sddl}"
+            );
+            LocalFree(descriptor);
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_junction_selection_and_private_acl() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::{
+            Foundation::LocalFree,
+            Security::{Authorization::*, *},
+            Storage::FileSystem::*,
+        };
+        let target = fixture("settings-ntfs-target");
+        let other = fixture("settings-ntfs-other");
+        // Give this synthetic directory an inheritable Everyone/full-control ACL. A staging
+        // file that merely inherits permissions would be exposed before a later ACL update.
+        let directory = std::fs::OpenOptions::new()
+            .read(true)
+            .access_mode(WRITE_DAC | READ_CONTROL)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(&target)
+            .unwrap();
+        unsafe {
+            let sddl: Vec<u16> = "D:P(A;OICI;FA;;;WD)"
+                .encode_utf16()
+                .chain(Some(0))
+                .collect();
+            let mut descriptor = std::ptr::null_mut();
+            assert_ne!(
+                ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    sddl.as_ptr(),
+                    SDDL_REVISION_1,
+                    &mut descriptor,
+                    std::ptr::null_mut()
+                ),
+                0
+            );
+            let mut present = 0;
+            let mut defaulted = 0;
+            let mut dacl = std::ptr::null_mut();
+            assert_ne!(
+                GetSecurityDescriptorDacl(descriptor, &mut present, &mut dacl, &mut defaulted),
+                0
+            );
+            assert_ne!(present, 0);
+            assert_eq!(
+                SetSecurityInfo(
+                    directory.as_raw_handle(),
+                    SE_FILE_OBJECT,
+                    DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    dacl,
+                    std::ptr::null_mut()
+                ),
+                0
+            );
+            LocalFree(descriptor);
+        }
+        drop(directory);
+        let alias = target.with_extension("junction");
+        junction::create(&target, &alias).unwrap();
+        let root = SettingsRoot::select_native(&alias).unwrap();
+        root.update(|_| Ok(b"SYNTHETIC=private\n".to_vec()))
+            .unwrap();
+        assert_eq!(read(&target.join(".env")).unwrap(), "SYNTHETIC=private\n");
+        let staged_name = ".openbot-settings-acl-fixture.tmp";
+        let staged = windows::create(&root.dir, staged_name).unwrap();
+        assert_eq!(staged.metadata().unwrap().len(), 0);
+        assert_windows_private_acl(&staged);
+        assert!(
+            std::fs::File::open(target.join(staged_name)).is_err(),
+            "staging must remain exclusively held"
+        );
+        assert!(
+            std::fs::rename(target.join(staged_name), target.join("redirected.tmp")).is_err(),
+            "the staging entry must not be redirectable before publication"
+        );
+        windows::discard(&staged).unwrap();
+        drop(staged);
+        assert!(!root.dir.exists(staged_name));
+        let file = std::fs::File::open(target.join(".env")).unwrap();
+        assert_windows_private_acl(&file);
         drop(file);
         junction::delete(&alias).unwrap();
         junction::create(&other, &alias).unwrap();
         assert!(require(&target).is_err());
         assert!(root.update(|_| Ok(b"wrong".to_vec())).is_err());
+        drop(root);
         let root = SettingsRoot::select_native(&target).unwrap();
         let outside = other.join("synthetic.txt");
         std::fs::write(&outside, "SYNTHETIC=outside\n").unwrap();
@@ -500,8 +563,9 @@ mod tests {
             "SYNTHETIC=outside\n"
         );
         junction::delete(alias).unwrap();
-        std::fs::remove_dir_all(target).unwrap();
-        std::fs::remove_dir_all(other).unwrap();
+        drop(root);
+        crate::test_support::remove_settings_root(target).unwrap();
+        crate::test_support::remove_settings_root(other).unwrap();
     }
 
     #[cfg(unix)]
@@ -520,6 +584,7 @@ mod tests {
         symlink(&other, &alias).unwrap();
         assert!(require(&target).is_err());
         assert!(root.update(|_| Ok(b"wrong".to_vec())).is_err());
+        drop(root);
         let root = SettingsRoot::select_native(&target).unwrap();
         let outside = other.join("synthetic.txt");
         std::fs::write(&outside, "SYNTHETIC=outside\n").unwrap();
@@ -536,7 +601,8 @@ mod tests {
             "SYNTHETIC=outside\n"
         );
         std::fs::remove_file(alias).unwrap();
-        std::fs::remove_dir_all(target).unwrap();
-        std::fs::remove_dir_all(other).unwrap();
+        drop(root);
+        crate::test_support::remove_settings_root(target).unwrap();
+        crate::test_support::remove_settings_root(other).unwrap();
     }
 }

@@ -109,8 +109,8 @@ mod stop_ipc {
 
     impl Drop for Fixture {
         fn drop(&mut self) {
-            std::fs::remove_dir_all(&self.root).expect("remove owned Stop fixture");
-            std::fs::remove_dir_all(self.path.bin()).expect("remove owned fake engine");
+            crate::test_support::remove_settings_root(&self.root).expect("remove owned Stop fixture");
+            crate::test_support::remove_settings_root(self.path.bin()).expect("remove owned fake engine");
         }
     }
 

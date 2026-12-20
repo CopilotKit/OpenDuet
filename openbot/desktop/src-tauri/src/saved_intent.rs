@@ -280,7 +280,7 @@ mod tests {
         std::fs::remove_file(root.join(FILE)).unwrap();
         std::fs::create_dir(root.join(FILE)).unwrap();
         assert!(SavedIntent::read(&root).categories.is_empty());
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -361,7 +361,7 @@ mod tests {
                 .categories
                 .contains(&Category::ChatGptPlan));
             assert!(crate::env::saved_chatgpt_plan_store(&root));
-            std::fs::remove_dir_all(root).unwrap();
+            crate::test_support::remove_settings_root(root).unwrap();
         }
     }
 
@@ -420,7 +420,7 @@ mod tests {
                 std::fs::read_to_string(root.join(FILE)).unwrap(),
                 "synthetic-original-intent"
             );
-            std::fs::remove_dir_all(root).unwrap();
+            crate::test_support::remove_settings_root(root).unwrap();
         }
     }
 
@@ -449,7 +449,7 @@ mod tests {
 
         assert_eq!(remembered_root.as_deref(), Some(root.as_path()));
         assert_eq!(remembered, secrets);
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -543,7 +543,7 @@ mod tests {
             assert_eq!(SavedIntent::read(&root).model, Some(model));
             let other = temp_root("different-root");
             assert!(SavedIntent::read(&other).categories.is_empty());
-            std::fs::remove_dir_all(root).unwrap();
+            crate::test_support::remove_settings_root(root).unwrap();
         }
     }
     #[test]
@@ -597,7 +597,7 @@ mod tests {
         assert!(!recorded.categories.contains(&Category::ChatGptPlan));
         let json = std::fs::read_to_string(root.join(FILE)).unwrap();
         assert!(!json.contains("open-ai-api-key"), "{json}");
-        let _ = std::fs::remove_dir_all(root);
+        let _ = crate::test_support::remove_settings_root(root);
     }
 
     #[test]
@@ -625,7 +625,7 @@ mod tests {
         assert_eq!(recorded.model, Some(ModelIntent::CompatibleEndpoint));
         assert!(!recorded.categories.contains(&Category::OpenAiApiKey));
         assert!(recorded.has_compatible_key_for("https://synthetic-model.example"));
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -662,7 +662,7 @@ mod tests {
             "synthetic-endpoint-key"
         );
         assert!(compatible_key_from_record("https://other.example/v1", &record).is_err());
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 
     #[test]
@@ -693,7 +693,7 @@ mod tests {
             assert!(crate::vault::recall(&root, COMPATIBLE_CREDENTIAL)
                 .unwrap()
                 .is_none());
-            std::fs::remove_dir_all(root).unwrap();
+            crate::test_support::remove_settings_root(root).unwrap();
         }
     }
 
@@ -726,6 +726,6 @@ mod tests {
         assert!(SavedIntent::read(&root)
             .categories
             .contains(&Category::ClaudePlan));
-        std::fs::remove_dir_all(root).unwrap();
+        crate::test_support::remove_settings_root(root).unwrap();
     }
 }
