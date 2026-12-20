@@ -289,6 +289,13 @@ mod tests {
         let path = fixture("settings-consent");
         assert!(require(&path).is_err());
         let root = SettingsRoot::select_native(&path).unwrap();
+        let repeated = SettingsRoot::select_native(&path).unwrap();
+        let held = root.update.lock().unwrap();
+        assert!(
+            repeated.update.try_lock().is_err(),
+            "reselection must share the existing writer lock"
+        );
+        drop(held);
         root.update(|_| Ok(b"SYNTHETIC=old\n".to_vec())).unwrap();
         root.update(|old| Ok(format!("{old}OTHER=value\n").into_bytes()))
             .unwrap();
