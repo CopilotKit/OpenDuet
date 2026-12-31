@@ -1,5 +1,7 @@
 ag-ui-langroid
 langroid[litellm]
+# Pin Langroid's transitive dependency to the fix for GHSA-vr9c-x5ff-mgq7.
+fakeredis==2.42.1
 fastapi
 python-multipart
 uvicorn[standard]
